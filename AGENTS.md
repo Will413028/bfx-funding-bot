@@ -9,6 +9,7 @@ Bitfinex 自動放貸 SaaS 平台。
 - Python 後端曾名 `backend_py/`；舊文件與 SDD 裡的 `backend_py` 指的就是現在的 `backend/`
 - `backend/ARCHITECTURE.md` — **後端架構 source of truth**（ledger 資金紀錄：insert-once journal＋已接受的 venue 觀測、command gate、observation cycle 與 reconcile 骨幹、UNKNOWN 結案與 quarantine、deployment reconciler、放貸演算法、DB schema、safety、phases/部署、key invariants；含 mermaid 架構/資料流圖）
 - 維運 runbook 在 `docs/runbooks/`；決策紀錄（ADR）：`docs/adr/`；研究報告與 roadmap 另行私下保存，不放在本 repo（`.gitignore` 擋住舊路徑）
+- 改架構、資料模型或對外契約前，先查 `docs/adr/`；要推翻既有決策就寫新的 ADR 取代，不改舊的。
 
 ## 部署架構
 
