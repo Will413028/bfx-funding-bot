@@ -68,12 +68,12 @@
   - 範圍：部署層每個 tick 拿到一份「指定幣別、指定天期」的曝險，四個數字，各自的來源寫死：
     1. **累計成交過的長天期掛單數**：以送單紀錄為底——本帳戶的 attempt（`submission_attempt_journal`），被 venue 確認（`transport_outcome_journal.kind='ack'`）或綁定到 venue 掛單（`execution_resolution_journal.action='bound_to_venue'`），幣別相符、天期（對應 execution decision 的 `duration_days`）等於該天期、`started_at_ms` 不早於 `BFX_LONG_TENOR_SINCE`。從中扣掉「確定沒成交就結束」的，四個條件要全部成立：(i) 該掛單在 `ledger_observation_offer_history` 有列（venue 回報的終態）；(ii) 那一列的 `terminal_kind` 是 `canceled`、`status` 不是部分成交、`amount_original` 與 `amount_remaining` 都有值並相等；(iii) `ledger_observation_trade` 裡沒有這張掛單的成交列；(iv) 金額一律讀歷史列，不讀 `venue_offer_mirror`。其餘一律算一張：還在掛、全部成交、部分成交、金額欄是 NULL、還沒有歷史列。還沒有送出結果（沒有 transport outcome 列：送出後、寫 outcome 前中斷）的 attempt 也算一張（單可能已在 venue 上；2026-11-22 1b 契約審查後補登）。送出結果不明（UNKNOWN）的 attempt 在未解期間算一張，解成 `bound_to_venue` 後照上面計，解成沒掛出（`not_accepted`）的不計。這個數字不看借款，也不依賴掛單有沒有被觀測到。
     2. **掛單中的長天期金額與張數**：既有 `venue_offers` 裡該天期的受管掛單（不新增查詢）。
-    3. **借出中的長天期金額**：`venue_credit_mirror` 裡 `present_in_latest_accepted_snapshot` 為真、`period_days` 等於該天期、`mts_opening` 不早於 `BFX_LONG_TENOR_SINCE` 的列的金額合計（loan 與 credit 兩種都算：同一時刻一筆放貸只會是其中一種）。這個數字在 D3＝A（借款記 7 天）成立時才有意義。
+    3. **借出中的長天期金額**：`venue_credit_mirror` 裡 `present_in_latest_accepted_snapshot` 為真、`period_days` 等於該天期或為 NULL（D8）、`mts_opening` 不早於 `BFX_LONG_TENOR_SINCE` 或為 NULL（步驟 3b）的列的金額合計（loan 與 credit 兩種都算：同一時刻一筆放貸只會是其中一種）。這個數字在 D3＝A（借款記 7 天）成立時才有意義。
     4. **已結束的長天期借款筆數**：`venue_credit_mirror` 裡 `source_kind='credit'`、`period_days` 等於該天期、`mts_opening` 不早於 `BFX_LONG_TENOR_SINCE`、已不在最新快照的列數（只數 credit，與報告判讀用的是同一個定義、不同的表（報告讀 `funding_credit_history`），步驟 9 判讀時核對兩邊筆數；loan 列不數，避免同一筆放貸先 loan 後 credit 被數兩次）。
     只讀，不寫任何表。四個數字的查詢都以幣別、天期與建立時間不早於 `BFX_LONG_TENOR_SINCE` 限定範圍，不掃全部歷史。過濾與計數寫成不碰 DB 的純函式（輸入是列的清單），DB 查詢只負責把列取出來。這是盤點 9 那個延後項（以 credit 自己的 `period` 計的天期上限）的讀取面。
   - 消費端：`rg -n "deployment_input|\.deploy\(|venue_offers=" backend/src backend/tests`。
   - 不能動：`venue_credit_mirror`、`venue_offer_mirror` 的寫入端；cell 上限的算法；capital 的授權邏輯。
-  - 驗收：純函式的單元測試（只數指定天期與幣別；確定沒成交就被撤的長天期掛單不計入累計；部分成交後被撤的計入；**從未出現在任何觀測快照就全部成交的掛單要計入**；金額欄是 NULL 或還沒有歷史列的計入；**鏡像表顯示已撤回且金額相等、但歷史列金額不等或有成交列的計入**；歷史列的狀態是部分成交的計入；UNKNOWN 未解時計入、解成沒掛出後不計；早於啟用時間的不計；`period_days` 為 NULL 的列不算；已結束的借款不算進借出中；loan 列不算進已結束筆數）；mutation 在複本對純函式跑：拿掉天期條件、把「確定沒成交」的也算進累計、把累計改回只數鏡像表有列的掛單、把 NULL 當成沒成交、金額改讀鏡像表、拿掉「沒有成交列」的條件、把已結束的算進借出中、把 loan 也算進已結束筆數，各自要讓單元測試失敗。DB 查詢本身由 integration 測試覆蓋，在 CI 跑。
+  - 驗收：純函式的單元測試（只數指定天期與幣別；確定沒成交就被撤的長天期掛單不計入累計；部分成交後被撤的計入；**從未出現在任何觀測快照就全部成交的掛單要計入**；金額欄是 NULL 或還沒有歷史列的計入；**鏡像表顯示已撤回且金額相等、但歷史列金額不等或有成交列的計入**；歷史列的狀態是部分成交的計入；UNKNOWN 未解時計入、解成沒掛出後不計；早於啟用時間的不計；`period_days` 為 NULL 的列不算進已結束筆數，仍在借出中的算進借出中金額（D8，2026-11-22 改）；已結束的借款不算進借出中；loan 列不算進已結束筆數）；mutation 在複本對純函式跑：拿掉天期條件、把「確定沒成交」的也算進累計、把累計改回只數鏡像表有列的掛單、把 NULL 當成沒成交、金額改讀鏡像表、拿掉「沒有成交列」的條件、把已結束的算進借出中、把 loan 也算進已結束筆數，各自要讓單元測試失敗。DB 查詢本身由 integration 測試覆蓋，在 CI 跑。
   - 停止條件：送單紀錄取不到該筆單的天期，或分不出受管與否 → 回報，不退回只用鏡像表。某張長天期掛單超過一小時仍沒有歷史列（venue 查不到終態）→ 回報 owner；它在這段時間算一張，第零步會停在那裡。
   - 子步驟：**1a** 純計數：`backend/src/bfx_funding_bot/modules/ledger/read/long_tenor.py`（新增；`long_tenor_exposure` 與輸入、輸出型別）與 `backend/tests/modules/ledger/test_long_tenor_exposure.py`（新增）。**1b** 資料庫讀取與接線：把送單紀錄（含對應的掛單終態與有無成交列）與 `venue_credit_mirror` 的列讀成 1a 的輸入型別；經 ledger 的 facade 匯出；`deployment_input`、`periodic_reconcile`、`reconciler.deploy` 接線（`bot_ports`、`bot` 的接線移到步驟 2：查詢的天期與啟用時間來自步驟 2 新增的環境變數，1b 沒有來源可傳；2026-11-22 1b 契約審查）；`venue_offers` 的元素帶上 `signal_correlation_id`；integration 測試；`ARCHITECTURE.md`。1b 的驗收是本步驗收裡 1a 以外的全部。
   - 完成後的狀態：多一個沒有人使用的輸入，行為不變。
@@ -115,26 +115,26 @@
   - 驗收：各自有「改回去要失敗」的測試；ruff、mypy、lint-imports、ratchet 綠；`/code-review`。
   - 實作與原文的差異（2026-11-22）：(a) 試算改用 safety chain 既有的 `dry_evaluate`（不發事件、不記 heartbeat、不短路）；guard 逾時或拋例外時 evidence 記 `guard_error` 並寫 error log，不發 `critical` 事件。(b) `mts_opening` 為 NULL 的列只算進借出中，不算進已結束筆數（樣本要確定落在實驗期間）。現行的觀測驗證拒收沒有 `mts_opening` 的借款（`ledger/_internal/observation.py` 的 `invalid credit or loan`），所以這條是防線，integration 測試直接把列改成 NULL。(c) `deploy` 拆成逐幣別、逐筆單的 helper，ratchet 的 `noqa` 745 → 744；搬進 `_plan_symbol` 的 `# noqa: BLE001` 是原有的，沒有新增。
 
-- [ ] **4. 發版（第零步的設定）**（被擋於：步驟 2、3、3b；owner 核准）
+- [x] **4. 發版（第零步的設定）**（被擋於：步驟 2、3、3b；owner 核准）
   - 檔案：修改 `deploy/vm/live.env`。
   - 範圍：`live.env` 設定 `BFX_LONG_TENOR_SYMBOL=fUST`、`BFX_LONG_TENOR_DAYS=7`、`BFX_LONG_TENOR_MIN_DAILY_RATE=0.0002`、`BFX_LONG_TENOR_MAX_AMOUNT=200`、`BFX_LONG_TENOR_MAX_OFFERS_TOTAL=1`、`BFX_LONG_TENOR_MAX_ENDED_CREDITS=20`、`BFX_LONG_TENOR_SINCE=<步驟 4 發版日>`、`BFX_LONG_TENOR_UNTIL=<步驟 4 發版日＋14 天>`、`BFX_LONG_TENOR_OFFER_TIMEOUT_S=1800`。開 `dev`→`main` 的發版 PR。
-  - 驗收：部署紀錄 `deploy deployed … ok`；bot 與 webapi 健康、交易狀態不變；包絡仍是 2–2，所以發版後沒有任何 7 天期的單，evidence 的 `tenor` 顯示第 1 條（包絡不允許）不成立。查詢（唯讀）：`select model_evidence->'optimizer'->'tenor' from execution_decisions order by created_at desc limit 5`（步驟 2 落地時確認的路徑）。貼出部署紀錄與一筆 evidence。
+  - 驗收：部署紀錄 `deploy deployed … ok`；bot 與 webapi 健康、交易狀態不變；包絡仍是 2–2，所以發版後沒有任何 7 天期的單，evidence 的 `tenor` 顯示第 1 條（包絡不允許）不成立。查詢（唯讀）：`select model_evidence->'optimizer'->'tenor' from execution_decisions order by occurred_at_ms desc limit 5`（步驟 2 落地時確認的路徑）。貼出部署紀錄與一筆 evidence。
   - 需要人做的事：owner 核准發版；驗收的唯讀查詢要 owner 核准。
   - 完成後的狀態：規則在線但不動作，等步驟 5。
 
-- [ ] **5. 放寬包絡的天期上限**（被擋於：步驟 4；owner 核准）
+- [x] **5. 放寬包絡的天期上限**（被擋於：步驟 4；owner 核准）
   - 範圍：在 VM 以 `scripts/amend_capital_policy.py` 把 fUST 的 `max_period_days` 由 2 改成 7：先 dry run 取得報告與 digest，核對報告只改這一欄，再 `--apply-digest` 與 `--reason`（`docs/runbooks/operations.md` §2）。
   - 驗收：`sudo bfx-op status` 顯示 fUST 的包絡是 2–7、其餘欄位不變；貼出 dry run 報告與套用後的狀態。
   - 需要人做的事：owner 核准；操作要用 owner role 的秘密檔。
   - 完成後的狀態：規則開始生效，最多掛 1 筆 7 天期單。
 
-- [ ] **6. 第零步：看第一筆 7 天期借款記的天期**（被擋於：步驟 5）
+- [x] **6. 第零步：看第一筆 7 天期借款記的天期**（被擋於：步驟 5）
   - 範圍：等第一筆 7 天期掛單成交，讀 `venue_credit_mirror`（或 `funding_credit_history`）那筆借款的 `period_days`，並記下掛出到成交的時間、成交利率、逾時撤回的次數。
   - 驗收：把那筆借款的列（id、天期、利率、開始時間）與對應的 execution decision evidence 貼進進度表。
   - 停止條件：(a) 借款記的天期不是 7 → 把包絡改回 2–2（owner 核准），停在這裡，交 D3；(b) 步驟 4 設定的截止日到了還沒有任何一筆成交 → 回報可見率與條件成立的時數，交 owner 決定延長或放棄。
   - 需要人做的事：對正式 DB 的唯讀查詢要 owner 核准。
 
-- [ ] **7. 持有時間報告依天期分組並補指標**（被擋於：無；可與步驟 1–6 並行，須在步驟 8 之前完成）
+- [x] **7. 持有時間報告依天期分組並補指標**（被擋於：無；可與步驟 1–6 並行，須在步驟 8 之前完成）
   - 檔案：修改 `backend/src/bfx_funding_bot/modules/backtest/hold_times.py`、`backend/scripts/report_credit_hold_times.py`、兩者的測試、`backend/ARCHITECTURE.md`。
   - 範圍：摘要改成依（kind, 天期）分組，每組多輸出「持有時間中位數佔期限的比例」。`loans_that_became_credits` 改成比對兩者的開始時間。新增兩個指標，定義如下（D6），只對 credit 列算：
     - **指標 3**：對每筆借款，沿用還款規則的同一個序列（2 天期每小時收盤）、同一個 margin（0.2，即預登記的 20%）與同一個覆蓋率門檻（期限的 90%），找期限內第一次收盤低於「鎖定利率 × 0.8」的時刻。分母＝實際結束前曾發生這種下跌的借款；分子＝其中「提前結束」（沿用既有定義：距到期超過 1 小時）且結束時間在那個時刻之後 24 小時內的。自然到期的不算進分子。同時輸出分母。分母為 0 時比例輸出 `None`。
@@ -142,6 +142,7 @@
   - 消費端：`rg -n "hold_times|report_credit_hold_times|loans_that_became_credits" backend`。
   - 不能動：還款規則本身（`held_ms_until_refinance`）與 margin 預設。
   - 驗收：單元測試（不同天期不混在一組；中位數比例；指標 3 的分母只含結束前發生過下跌的借款、自然到期的不進分子；指標 4 的加權、沒有重疊的借款被排除並計數、未達門檻時回 `None` 而不是 0、達門檻但有借款被排除時仍輸出並標示列入筆數、利率為 0 的 2 天期借款不進對照、固定 seed 下區間可重現；2026-11-21 那種 loan 先於 credit 結束的形狀被判成轉換）；mutation：指標 3 分母改成全部借款、指標 4 改成不加權、樣本門檻拿掉、轉換判定改回比對結束時間，各自要讓測試失敗。
+  - 實作與原文的差異（2026-11-22，`/code-review` 後）：(a) 指標 3 的下跌改在「借款實際借出的那段時間」裡找，覆蓋率門檻（90%）也只要求那一段；原文要求整個期限的覆蓋率，會讓第一天就還款的 7 天期借款在報告跑的時候（K 線還沒到期限終點）被整筆排除，留下的都是持有到期的，偏向「不會提前還款」。還款規則本身與 `position` 的算法沒動。(b) 利率不大於 0（FRR 標記）的 7 天期借款不算進指標 4 的樣本與門檻。(c) 「最後一筆結束滿 2 天後才跑」由程式檢查：未滿時不輸出利率差並標示。(d) 轉換判定除了比開始時間，還要求 loan 不比 credit 晚結束。(e) 「看起來是轉換的 loan」仍是每個幣別一個數字，沒有依天期拆開（審查的 nit，未做）。
 
 - [ ] **8. 發版把上限調到正式值**（被擋於：步驟 6 的結果是記 7 天（D3＝A）、步驟 7；owner 核准）
   - 檔案：修改 `deploy/vm/live.env`。
@@ -180,12 +181,12 @@
   - B：不加索引，接受全表掃。只在表小的時候成立。
   - 建議：先對正式 DB 跑一次唯讀的列數查詢（需 owner 核准），四張表都在數十萬列以內選 B，否則選 A。
 
-- **D8 `period_days` 為 NULL 的借款要不要算進長天期的借出中**（狀態：未決，2026-11-22 步驟 3b `/code-review` 提出；擋住步驟 8（金額上限 600 生效）；不擋步驟 4–6：第零步只掛 1 張，由累計張數擋住，不靠金額上限）。步驟 1 的驗收寫「`period_days` 為 NULL 的列不算」；但觀測驗證允許借款沒有天期（`ledger/_internal/observation.py` 只拒絕 ≤ 0），而掛單中的長天期單是「天期不明也算」（fail closed）。兩邊不一致：venue 某次沒回天期時，一筆 7 天期借款不會被算進金額上限。
+- **D8 `period_days` 為 NULL 的借款要不要算進長天期的借出中**（狀態：已決 2026-11-22，Will：A，算進借出中、不算進已結束筆數；純計數與 SQL 讀取都已改。這是防線，不是補洞：`/code-review` 查到 `external/bitfinex/observations.py` 的 `parse_credit_observations` 把天期欄列為必填，venue 沒回天期時整次觀測被拒、那個 tick 不部署，所以現行路徑寫不出 `period_days` 為 NULL 的借款；下面「一筆 7 天期借款不會被算進金額上限」的情境在這次修改之前也不會發生。2026-11-22 步驟 3b `/code-review` 提出；原本擋住步驟 8（金額上限 600 生效）；不擋步驟 4–6：第零步只掛 1 張，由累計張數擋住，不靠金額上限）。步驟 1 的驗收寫「`period_days` 為 NULL 的列不算」；但觀測驗證允許借款沒有天期（`ledger/_internal/observation.py` 只拒絕 ≤ 0），而掛單中的長天期單是「天期不明也算」（fail closed）。兩邊不一致：venue 某次沒回天期時，一筆 7 天期借款不會被算進金額上限。
   - A（建議）：仍在借出中、天期不明的借款算進長天期的借出中（與掛單的算法一致）。代價：任何一筆天期不明的借款（包含 2 天期的）在它結束前都會佔金額上限，可能讓長天期暫時掛不出去。
   - B：維持不算，接受 venue 沒回天期時金額上限可能被超過一筆（上限 600、單筆 200）。
   - 需要的事實：正式 DB 的 `venue_credit_mirror` 有沒有出現過 `period_days` 為 NULL 的列（唯讀查詢，需 owner 核准）；從未出現的話兩案在實務上沒有差別。2026-11-22 查到的現況：36 列裡 `period_days` 為 NULL 的 0 列、`mts_opening` 為 NULL 的 0 列（只代表目前表裡的列，不代表 venue 永遠會回天期）。
 
-拍板順序：D1、D5、D6 已拍；D2 是預設；D3 等步驟 6；D4 等步驟 9；D7 已拍（B）；D8 在步驟 8 之前。
+拍板順序：D1、D5、D6 已拍；D2 是預設；D3 等步驟 6；D4 等步驟 9；D7 已拍（B）；D8 已拍（A）。
 
 ## 進度
 
@@ -198,10 +199,10 @@
 | 2 天期選擇規則 | 完成 | PR #460 的 CI（`ea8e4303`）：`gate (ci)`、`gate (security)`、`gate (capital-rules)` 通過，含全套單元、integration、e2e smoke。本機：`ruff check`、`mypy src/`、`lint-imports`、quality ratchet 綠；受影響單元測試 1750 passed（execution、apps、architecture、ledger）；integration `test_ledger_long_tenor.py`＋`test_ledger_deployment_input.py` 9 passed（本機 PG18，含新增的「沒利率的受管長天期掛單也算掛單中」）；mutation（整個 repo 的複本、`PYTHONPATH` 指向複本，複本基線 126 passed）24 個全殺：六個條件各拿掉、截止日反向、金額不含這筆、第 6 條改比賣價、第 6 條只比門檻、2 天期定不出價仍放行、曝險 None 當 0、tick 內累加拿掉、evidence 拿掉、長天期 decision 沒套用、掛單中的天期不明不算、provenance 矛盾不算、啟用時間篩選拿掉、guard 退回拿掉、optimizer／quote reprice 開機檢查拿掉、部分設定不報錯。`/code-review` high：7 項（important 3）：修 4（guard 被擋退回原天期、掛單中改從帳本受管掛單算、quote reprice 開機拒絕、部分設定與幣別不符開機失敗）、駁回 2（逾時欄位未用：計畫已規定與步驟 3 同一次發版；金額大於上限永遠不選：正式包絡單筆上限 200＝`BFX_LONG_TENOR_MAX_AMOUNT` 第零步的值）、記錄 1（索引併入 D7）；契約審查：3 項（blocking 0）：駁回 1（UNKNOWN 掛單漏看：未解的 UNKNOWN 在 sizing 前就擋住整個幣別，`reconciler.py` 的 `evaluate_before_sizing`／`_fallback_uncertain`）、修 2（optimizer 開機檢查寫進計畫並核對正式環境是 `book_guarded`；條件 3 原文改寫） | 第 2 輪審查沒跑（每項修正都有會失敗的測試）；`bot.py` 的接線（政策傳進 reconciler 與 `LedgerDeploymentInput`、幣別檢查）沒有單元測試，靠步驟 4 的現場 evidence 驗 | |
 | 3 逾時與包絡撤回 | 完成 | PR #460 的 CI（`ea8e4303`）：`gate (ci)`、`gate (security)`、`gate (capital-rules)` 通過，含全套單元、integration、e2e smoke。本機：`ruff check`、`mypy src/`、`lint-imports`、quality ratchet 綠；單元 `tests/modules/execution/deployment` 262 passed；integration `test_ledger_long_tenor.py`＋`test_ledger_deployment_input.py` 10 passed（本機 PG18，含新增的「曝險 SQL 失敗時仍拿得到要撤的掛單」）；mutation（整個 repo 的複本，複本基線 154 passed）15 個全殺：拿掉天期條件、逾時條件、包絡條件、不扣額度、無視額度、預設額度改 0、可撤清單含天期不明、包絡讀不到當成 0、拿掉 since 條件、拋例外的撤單不扣額度、曝險 None 仍放行、逾時不加容差、掛單中不加容差、曝險 None 時不撤、撤回移回逐幣別迴圈。`/code-review` high（範圍是整條分支）：10 項（無 blocking 標記）：修 6（SINCE 之前會掛出不被計數的單、額度被其他幣別的 E1 先用光、曝險讀不到時不撤、拋例外的撤單不扣額度、venue 時鐘容差、runbook 的 `already_terminal`）、記錄 3（步驟 3b）、駁回 1（第 6 條在 TAKER 分支比的是送單價：前提段 D2 預設就是「實際會送出的利率」）；契約審查：NO DEFECTS FOUND，1 個 nit 駁回（quote 模式下 E1 重撤：設了長天期政策時開機就拒絕 quote 模式，`reconciler.py` 的建構檢查） | 第 2 輪審查沒跑（每項修正都有會失敗的 mutation）；runbook 那段的 psql 查詢沒對正式 DB 跑（需 owner 核准，步驟 4 前） | |
 | 3b 發版前修補 | 完成 | PR #460 的 CI（`ea8e4303`）：`gate (ci)`、`gate (security)`、`gate (capital-rules)` 通過，含全套單元、integration、e2e smoke。本機：`ruff check`、`mypy src/`、`lint-imports`（31 kept）、quality ratchet（`noqa` 744）綠；受影響測試 1805 passed（execution、ledger、apps、architecture 單元加 integration `test_ledger_long_tenor.py`、`test_ledger_deployment_input.py`，本機 PG18；審查修正後重跑 deployment＋長天期 279 passed）；新測試修補前先紅（(a) 2 個、(b) 單元與 integration 各 1 個、`guard_error` 1 個）；mutation（複本，一次一個）3 個全殺：試算改回會發事件的 `evaluate`、SQL 拿掉 `IS NULL`、計數改回要求有 `mts_opening`；(c) 以「`deploy` 沒有 noqa 時 ruff 綠、ratchet 鎖在 744」為證。`/code-review` high（`082accc2..HEAD`）：8 項（blocking 0）：修 3（試算時 guard 逾時或例外要分得出來、三處 docstring 與 mutation 清單、`ARCHITECTURE.md` 未 commit）、交 Will 1（D8）、駁回 4（皆 nit：試算不短路、已結束筆數不含無日期的列、沒有 `dry_evaluate` 的 chain、搬移的 `BLE001`）；契約審查：NO DEFECTS FOUND（逐段對照拆開前後的 `deploy`，無行為差異） | 第 2 輪審查沒跑（修正有會失敗的測試）；CI 第一輪紅在 `capital_mutation_gate` 的 M18 錨點沒跟著拆分改（`ea8e4303` 修正，M17、M18 本機與 CI 都殺掉）；`Mutation report (changed functions)` 第一輪跑滿 30 分鐘被取消（整個 `reconciler.py` 都算改到），它不在 gate 的必要檢查裡；(c) 的「noqa 加回去 ratchet 會紅」沒實跑，依 ratchet「數量必須等於鎖定值」的規則推論 | `c1b4613c`、`9fa5053a`、`e4fba098`、`ea8e4303` |
-| 4 發版（第零步設定） | 未開始 | | | |
-| 5 放寬包絡 | 未開始 | | | |
-| 6 第零步判讀 | 未開始 | | | |
-| 7 報告依天期分組 | 未開始 | | | |
+| 4 發版（第零步設定） | 完成（已發版 2026-11-22；`tenor` evidence 2026-11-24 驗到） | 設定 PR #461（`77d746e2`）與發版 PR #462（merge commit `0b99b806`，Will 核准）CI 綠：`gate (ci)`、`gate (security)`、`gate (capital-rules)`。部署紀錄（VM，唯讀查詢）：`534|deployed|0b99b8062615|migrations_applied=f|2026-11-22 14:03:54+00|service_degraded=f`。bot：`running`、重啟 0 次、`/healthz` 200、容器內 `BFX_LONG_TENOR_*` 9 個、開機後 16 分鐘內沒有 error 或 `boot_refused` log，觀測照常打 venue。webapi：`healthy`。交易狀態不變：`ACTIVE`（id 16，2026-11-21 的 resume）。包絡仍是 fUST 2–2、單筆上限 200（`bfx-op status`）。7 天期掛單 0 張。設定檔在本機以 `long_tenor_policy_from_env` 解析通過 2026-11-24 補驗（VM，唯讀連線 `default_transaction_read_only=on`）：最新 5 筆 execution decision（2026-11-23 21:31Z 至 2026-11-24 02:10Z，都在發版之後）的 `tenor` 都是 `{"why": "envelope", "selected_days": null, "failed_condition": 1, "envelope_max_period_days": 2}` | `tenor` evidence 已於 2026-11-24 驗到（見左欄）。發版當下的紀錄：發版後沒有新的 execution decision（最後一筆是 2026-11-21 21:02Z，資金全數借出中：借款 5 筆、掛單 0 張），要等有資金回來、產生下一筆決策才驗得到，查詢是 `select model_evidence->'optimizer'->'tenor' from execution_decisions order by occurred_at_ms desc limit 5`（表沒有 `created_at` 欄，步驟原文的寫法要改用 `occurred_at_ms`）。`/readyz` 回 503 `startup_not_ready`：readiness 要等開機後第一筆 READY 決策才翻成 ready（`deployment/eligibility.py` 的 `set_ready`），這次發版沒改到 `readiness.py`、`eligibility.py`、`apps/runtime`（`git diff b205806a..0b99b806` 為空），是資金全借出時重啟的既有行為，不是這次造成的 | `77d746e2`、`0b99b806` |
+| 5 放寬包絡 | 完成（2026-11-24，Will 核准） | VM 以已部署的 backend image（`0b99b806`）跑 `scripts.amend_capital_policy` 的一次性 container（`migrate.env`）。dry run：`realm` `prod`、`expected_revision` 5、`amendment_digest` `4689afe4…553f41`，`current_policy` 與 `new_policy` 只差 `envelope.max_period_days` 2→7（`max_offer_amount` 200、`min_period_days` 2、`max_open_offers` 6、`rate_floor_ratio` 0.5、`min_rate_apr` 0.01、`enabled` true、`all_available`、`max_cell_fraction` 0.70、`reserve_amount` 0 不變）。套用：`status` `applied`、`new_revision` 6、`new_revision_id` `27410934-89a0-4f09-826a-7fc58c38cbe6`、`resumed` false。套用後 `sudo bfx-op status`：fUST `revision` 6、包絡 `min_period_days` 2／`max_period_days` 7、其餘欄位同上；交易狀態 `ACTIVE`；bot `running`、重啟 0 次 | 套用後還沒有新的 execution decision（最後一筆 2026-11-24 02:10Z，早於套用），所以還沒看到 `tenor` 讀到 `envelope_max_period_days: 7`；下一筆決策產生時在步驟 6 一起看 | — |
+| 6 第零步判讀 | 完成（2026-12-23）：借款記 7 天，D3＝A 成立 | 正式 DB 唯讀查詢（`default_transaction_read_only=on`，Will 核准）。借款 `470005386`（fUST，199.99999703，0.00023999／日，`period_days` 7）：2026-11-27 06:50:47Z 開始，`funding_credit_history` 記 `CLOSED (expired)`，最後一次付息在開始後 7.00 天，沒有提前還款。對應掛單 `5190322711`：06:33:24Z 掛出，約 17 分鐘後成交；execution decision 的 `tenor` 為 `selected_days` 7、`base_rate` 0.00017699、`long_rate` 0.00023999。前兩張 7 天期單（2026-11-24 19:00Z、19:31Z，0.000254305376）沒成交就撤掉。截止日 2026-12-06 之後 `tenor.why` 為 `until`，已不再掛 7 天期 | 1 筆樣本只回答天期怎麼記，不能推論持有行為 | |
+| 7 報告依天期分組 | 完成 | PR #464 的 CI（`a14b8f3e`）：`gate (ci)`、`gate (security)`、`gate (capital-rules)` 通過。本機：`ruff check`、`mypy src/`、`lint-imports`、quality ratchet 綠（沒有新增 suppression，重抽用 numpy 的產生器）；`tests/modules/backtest`、`tests/scripts/test_report_credit_hold_times.py`、`tests/architecture` 477 passed。mutation（複本，一次一個）13 個全殺：指標 3 分母改成全部借款、對照利率不加權、樣本門檻拿掉、轉換判定改回比對結束時間（以上是計畫指定的四個）、自然到期算進分子、FRR 借款進對照、拿掉 24 小時窗、整體的差不加權、不同天期混在一組、下跌判定要求整個期限的覆蓋率、FRR 的長天期借款被計分、跑得太早仍輸出、loan 比 credit 晚結束仍算轉換。`/code-review` high：7 項（blocking 0）：修 6（見步驟 7 的「實作與原文的差異」a–d、`--long-period-days` 不得小於等於 2、bootstrap 區間兩側各留同樣數量）、駁回 1（nit：轉換數沒有依天期拆開） | 第 2 輪審查沒跑（每項修正都有會失敗的 mutation）；報告還沒對正式資料跑過（要等有已結束的 7 天期借款，步驟 9） | `af2adbad`、`a14b8f3e` |
 | 8 發版（正式上限） | 未開始 | | | |
 | 9 累積樣本與判讀 | 未開始 | | | |
 | 10 收尾 | 未開始 | | | |
