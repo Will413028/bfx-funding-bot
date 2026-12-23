@@ -14,6 +14,22 @@ id = "GHSA-g3hv-75wg-m249"
 ignoreUntil = 2027-01-28T00:00:00Z
 reason = "medium: minimatch 10.2.4 (via glob 13 above) and 5.1.9, build time only; fix is minimatch 11, a major the parents do not accept yet"
 
+# Published 2026-12-01 to 2026-12-04; same build-time parents as the two entries above (medium: 90 days).
+[[IgnoredVulns]]
+id = "GHSA-qxr8-q827-836c"
+ignoreUntil = 2027-03-01T00:00:00Z
+reason = "medium: glob 13.0.7 via @sentry/nextjs bundler plugins, build time only; fix is glob 14, which needs the @sentry/nextjs 11 major"
+
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-03-04T00:00:00Z
+reason = "medium: glob 13.0.7 via @sentry/nextjs bundler plugins, build time only; fix is glob 14, which needs the @sentry/nextjs 11 major"
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-03-01T00:00:00Z
+reason = "medium: minimatch 10.2.6 via glob 13 above, build time only; fix is minimatch 11, a major the parent does not accept"
+
 # License allowlist: the job passes --licenses (list in .github/workflows/security.yml).
 # Global list = notice licenses plus MPL-2.0, LGPL-3.0 and CC-BY-4.0. Weak copyleft
 # and attribution duties attach on distribution; the image is private and the UI
