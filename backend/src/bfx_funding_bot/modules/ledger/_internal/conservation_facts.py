@@ -149,8 +149,12 @@ async def symbol_verdicts(  # noqa: C901, PLR0912, PLR0913, PLR0915
     start = observation.trades_requested_start_ms
     covers_lower = observation.trades_complete and start is not None and start <= certain_after
     covers_upper = observation.trades_complete and start is not None and start <= possible_after
+    prior = _credits(previous_credits)
     possible: dict[str, Decimal] = defaultdict(lambda: ZERO)
     certain: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    # An offer listed nowhere is known by its trades alone. One around P's read is new unless
+    # P already had its lending: counting it as old would leave foreign lending unreported.
+    unlisted: dict[str, Decimal] = defaultdict(lambda: ZERO)
     trade_symbol: dict[str, str] = {}
     for trade in trades:
         if trade.mts_create > possible_after:
@@ -158,6 +162,11 @@ async def symbol_verdicts(  # noqa: C901, PLR0912, PLR0913, PLR0915
             trade_symbol[trade.venue_offer_id] = trade.symbol
         if trade.mts_create > certain_after:
             certain[trade.venue_offer_id] += trade.amount
+        if trade.mts_create > certain_after or (
+            trade.mts_create > possible_after
+            and _lending_key(trade.period_days, trade.mts_create) not in prior.get(trade.symbol, {})
+        ):
+            unlisted[trade.venue_offer_id] += trade.amount
 
     before = {offer.venue_offer_id: offer for offer in previous_offers}
     now = {offer.venue_offer_id: offer for offer in offers}
@@ -166,7 +175,7 @@ async def symbol_verdicts(  # noqa: C901, PLR0912, PLR0913, PLR0915
         for offer_id, row in terminal.items()
         if offer_id in before or row.occurred_at_ms > started_ms
     }
-    ids = set(before) | set(now) | set(ended) | {i for i, amount in certain.items() if amount > 0}
+    ids = set(before) | set(now) | set(ended) | set(unlisted)
     held = (
         set(
             await session.scalars(
@@ -196,7 +205,7 @@ async def symbol_verdicts(  # noqa: C901, PLR0912, PLR0913, PLR0915
         elif offer_id not in before:
             # Placed and filled since P, its terminal row not listed yet: the trades are the fill.
             symbol = trade_symbol[offer_id]
-            original, remaining = certain[offer_id], ZERO
+            original, remaining = unlisted[offer_id], ZERO
         else:
             # Gone without a trace in the history: its end is unknown.
             symbol = before[offer_id].symbol
@@ -225,7 +234,6 @@ async def symbol_verdicts(  # noqa: C901, PLR0912, PLR0913, PLR0915
         )
         fills[symbol].append(OfferFill(filled, foreign, conflict=bool(disagree)))
 
-    prior = _credits(previous_credits)
     current = _credits(credits)
     traded = _traded(trades)
     verdicts = {

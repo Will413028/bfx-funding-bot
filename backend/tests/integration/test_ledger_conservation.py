@@ -14,6 +14,8 @@ Mutations (apply one at a time, run this file, revert):
 * halt on a fill no lending shows: ``fill_without_credit``, ``lent_and_repaid_between_two_reads``.
 * key the trades by symbol only (``_traded``): ``unseen_repaid_fill_does_not_hide_other_lending``,
   ``existing_lending_grows``.
+* count only ``certain`` trades for it (``unlisted``):
+  ``foreign_trade_right_after_the_previous_read``.
 * call an offer known only by its trade a conflict: ``offer_known_only_by_its_trade``.
 * ignore a trades/remaining disagreement (``disagree``): ``trades_exceed_the_remaining_fill``,
   ``remaining_fill_without_trades``.
@@ -413,6 +415,26 @@ async def offer_known_only_by_its_trade(ledger: Any) -> None:
     )
 
 
+async def foreign_trade_right_after_the_previous_read(ledger: Any) -> None:
+    """Filled within the clock tolerance of P's read, its terminal row missing: still foreign."""
+    await accept(ledger, _observation("1000"), at=99_000)
+    await accept(
+        ledger,
+        _observation("900", credits=(loan("c1", "100"),), trades=(_trade("web", "100"),)),
+        at=130_000,
+    )
+
+
+async def trade_around_the_previous_read_it_already_knew(ledger: Any) -> None:
+    """The same trade, but P already had its lending: not a new fill."""
+    await accept(ledger, _observation("900", credits=(loan("c1", "100"),)), at=99_000)
+    await accept(
+        ledger,
+        _observation("900", credits=(loan("c1", "100"),), trades=(_trade("web", "100"),)),
+        at=130_000,
+    )
+
+
 async def existing_lending_grows(ledger: Any) -> None:
     """An offer filled 50, but the growth is on a lending no trade of this window opened."""
     await accept(
@@ -514,6 +536,8 @@ MATRIX = {
             ("unexplained_lending", "100", "100", 0),
         ),
         (offer_known_only_by_its_trade, ("conserved", "0", "0", 0)),
+        (foreign_trade_right_after_the_previous_read, ("foreign_lending", "0", "100", 0)),
+        (trade_around_the_previous_read_it_already_knew, ("conserved", "0", "0", 0)),
         (existing_lending_grows, ("unexplained_lending", "50", "50", 0)),
         (lending_seen_one_read_after_its_fill, ("conserved", "100", "0", 0)),
         (lent_rise_with_no_offer_movement, ("unexplained_lending", "60", "0", 0)),
