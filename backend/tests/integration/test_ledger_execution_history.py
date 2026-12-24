@@ -206,8 +206,8 @@ async def _venue_ends(book: Book) -> None:
     frr = _offer("f-bound", "90", "0", created=2_000)
     frr_fill = OfferHistory(replace(frr, rate=None, rate_observed=False), "executed", 2_800)
     # A closed row's MTS_UPDATE is its creation: the end is the last payout. 66 ended before
-    # the switch (the archive's); 99 has no payout: it falls
-    # back to MTS_UPDATE (800), also before the switch.
+    # the switch (the archive's); 99 has no payout time:
+    # its end is unknown, so it is not shown.
     await _closed_credits(book, SCOPE.exchange_account_id, (77, "credit", "60", 2_700),
                           (88, "loan", "40", 2_650), (66, "credit", "30", 900),
                           (99, "credit", "20", None))

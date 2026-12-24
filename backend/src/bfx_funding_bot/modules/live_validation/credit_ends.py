@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import Select, Text, cast, func, select
+from sqlalchemy import Select, Text, cast, select
 
 from bfx_funding_bot.modules.ledger import Scope
 from bfx_funding_bot.modules.live_validation.tables import FundingCreditHistoryRow
@@ -12,12 +12,11 @@ from bfx_funding_bot.modules.live_validation.tables import FundingCreditHistoryR
 
 def credit_ends(scope: Scope, since_ms: int) -> Select[Any]:
     """``ledger.read.execution_history.CreditEnds``: credits (not loans) that ended at or after
-    ``since_ms``. The end is the last payout (a closed row's MTS_UPDATE equals its MTS_CREATE), or
-    MTS_UPDATE without one, as in ``attribution_loader.credit_from_history``."""
+    ``since_ms``. The end is the last payout: a closed row's MTS_UPDATE equals its MTS_CREATE. The
+    sync stores no row without one."""
     row = FundingCreditHistoryRow
-    ended = func.coalesce(row.mts_last_payout, row.mts_update)
     return select(
-        ended.label("ended_at_ms"),
+        row.mts_last_payout.label("ended_at_ms"),
         cast(row.credit_id, Text).label("credit_id"),
         row.symbol.label("symbol"),
         row.amount.label("amount"),
@@ -25,5 +24,5 @@ def credit_ends(scope: Scope, since_ms: int) -> Select[Any]:
     ).where(
         row.exchange_account_id == scope.exchange_account_id,
         row.kind == "credit",
-        ended >= since_ms,
+        row.mts_last_payout >= since_ms,
     )

@@ -204,8 +204,8 @@ def mirror_credit(m: MirrorCredit) -> CreditLifetime | None:
     The opening is the venue's MTS_OPENING (``mts_opening``), the key trades are matched on,
     so a loan-derived credit (created after its opening) falls in the originating trade's
     group and week, as it does once it is in ``funding_credit_history``.
-    The mirror does not know when a credit ended: it counts as open until the hourly
-    CreditHistorySync lands its real close."""
+    The mirror only knows that a credit is no longer listed, not when it ended: it counts
+    as open until the hourly CreditHistorySync lands its real close."""
     if m.rate is None or m.period_days is None:
         return None
     created = m.mts_created if m.mts_created is not None else m.mts_opening

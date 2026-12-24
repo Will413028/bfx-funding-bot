@@ -65,7 +65,6 @@ type UncertaintyKind = Literal["submit_outcome_unknown", "unattributed_venue_off
 #   offer terminal     "EXECUTED ..." -> executed; "CANCELED ..." -> canceled;
 #                      offer "EXPIRED" -> canceled (ended unfilled)
 #   credit/loan status "ACTIVE" -> active
-#   credit terminal    "CLOSED" and every "CLOSED (<reason>)" -> closed
 #   history row status "was: PARTIALLY FILLED" -> partially_filled, otherwise active;
 #                      occurred_at_ms = mts_update
 # Unknown status: active stream raises (no observation); history stream is
