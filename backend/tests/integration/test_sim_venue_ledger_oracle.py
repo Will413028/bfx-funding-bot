@@ -476,12 +476,10 @@ async def test_a_loan_repaid_between_two_reads_is_conserved_while_its_history_is
     assert (await rig.observe()).decision == "accepted"
     assert [lent.status for lent in rig.venue.state.lendings.values()] == ["CLOSED (expired)"]
     async with rig.factory() as session:
-        hidden = await session.scalar(text("SELECT count(*) FROM ledger_observation_credit_history"))
         verdict = (await session.execute(text(
             "SELECT conservation, lent_unexplained FROM accepted_capital_basis_symbol s "
             "JOIN accepted_capital_basis b ON b.id = s.basis_id WHERE s.symbol = 'fUST' "
             "ORDER BY b.accepted_at_ms DESC LIMIT 1"))).one()
-    assert hidden == 0
     assert tuple(verdict) == ("conserved", -offer.amount_original)
 
 

@@ -105,7 +105,6 @@ class LedgerOperatorEvidence:
                     LedgerObservationRow.credits_complete,
                     LedgerObservationRow.loans_complete,
                     LedgerObservationRow.offer_history_complete,
-                    LedgerObservationRow.credit_history_complete,
                     LedgerObservationRow.trades_complete,
                 ).where(LedgerObservationRow.id == identifier)
             )
@@ -180,7 +179,6 @@ class LedgerOperatorEvidence:
                 observation.offers_complete,
                 observation.credits_complete,
                 observation.loans_complete,
-                observation.credit_history_complete,
                 observation.trades_complete,
             )
         ):

@@ -17,12 +17,13 @@ from bfx_funding_bot.modules.ledger.read import (
     build_operator_reads,
     build_policy_reader,
 )
+from bfx_funding_bot.modules.live_validation.credit_ends import credit_ends
 
 
 def build_read_models() -> ReadModels:
     """The web API boots only on the ``ledger`` authority (``apps/authority_support.py``)."""
     return ReadModels(
         build_operator_reads(), build_operator_evidence(),
-        build_execution_history(ArchivedExecutionHistory()),
+        build_execution_history(ArchivedExecutionHistory(), credit_ends),
         build_policy_reader,
     )

@@ -585,36 +585,6 @@ class BitfinexAuthREST:
                     found.setdefault(row.venue_offer_id, row)
         return OfferIdLookup(found, failed)
 
-    async def fetch_credit_history_observations(  # noqa: PLR0913
-        self, *, ctx: HasCredentials, symbol: str, start_ms: int, end_ms: int,
-        limit: int = 500, max_pages: int = 5, budget: ObservationRequestBudget | None = None,
-    ) -> CoveredHistory[CreditObservation]:
-        """Per-symbol ended credits, paged and filtered by MTS_UPDATE.
-
-        No vanished-id retention here (unlike offers): no verdict reads a credit's end
-        (conservation explains lending by trades). A closed credit has MTS_UPDATE == MTS_CREATE
-        (credit 466642176, 2026-09-27; see the comment on the credit parser), so the
-        update filter is not a close-time filter either way.
-        """
-        return await self._page_covered_history(
-            ctx=ctx, endpoint=_FUNDING_CREDITS_PATH, symbol=symbol,
-            parse=lambda raw: parse_credit_observations(raw, source_kind="credit"),
-            mts=lambda row: row.mts_updated, key=lambda row: row.credit_id,
-            start_ms=start_ms, end_ms=end_ms, limit=limit, max_pages=max_pages, budget=budget,
-        )
-
-    async def fetch_loan_history_observations(  # noqa: PLR0913
-        self, *, ctx: HasCredentials, symbol: str, start_ms: int, end_ms: int,
-        limit: int = 500, max_pages: int = 5, budget: ObservationRequestBudget | None = None,
-    ) -> CoveredHistory[CreditObservation]:
-        """Per-symbol ended loans, with unprefixed ids and explicit source_kind."""
-        return await self._page_covered_history(
-            ctx=ctx, endpoint=_FUNDING_LOANS_PATH, symbol=symbol,
-            parse=lambda raw: parse_credit_observations(raw, source_kind="loan"),
-            mts=lambda row: row.mts_updated, key=lambda row: row.credit_id,
-            start_ms=start_ms, end_ms=end_ms, limit=limit, max_pages=max_pages, budget=budget,
-        )
-
     async def fetch_trade_observations(  # noqa: PLR0913
         self, *, ctx: HasCredentials, symbol: str, start_ms: int, end_ms: int,
         limit: int = 500, max_pages: int = 5, budget: ObservationRequestBudget | None = None,

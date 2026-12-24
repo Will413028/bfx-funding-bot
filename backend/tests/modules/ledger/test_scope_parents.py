@@ -22,7 +22,6 @@ CHILDREN = {
     "ledger_observation_offer": OBSERVATION,
     "ledger_observation_credit": OBSERVATION,
     "ledger_observation_offer_history": OBSERVATION,
-    "ledger_observation_credit_history": OBSERVATION,
     "ledger_observation_trade": OBSERVATION,
     "transport_outcome_journal": ("attempt_id", "submission_attempt_journal", "attempt_id"),
     "quarantine_member": ("quarantine_id", "quarantine_opening", "quarantine_id"),

@@ -27,6 +27,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bfx_funding_bot.external.bitfinex.auth_rest import FundingCreditRecord, FundingTrade
 from bfx_funding_bot.modules.execution.protocols import AccountContext
+from bfx_funding_bot.modules.ledger import Scope
+from bfx_funding_bot.modules.ledger.attribution_reads import lent_symbols
 from bfx_funding_bot.modules.live_validation.interest_ledger import (
     DEFAULT_INTERVAL_S,
     INITIAL_LOOKBACK_MS,
@@ -81,7 +83,7 @@ class CreditHistorySync:
 
     async def tick(self) -> None:
         """Sync every symbol once. Never raises."""
-        for symbol in self._symbols:
+        for symbol in await self._symbols_to_sync():
             try:
                 credits, trades = await self._sync(symbol)
                 if credits or trades:
@@ -89,6 +91,17 @@ class CreditHistorySync:
                              symbol, credits, trades)
             except Exception:
                 log.exception("credit_history_sync_failed symbol=%s (fail-open)", symbol)
+
+    async def _symbols_to_sync(self) -> list[str]:
+        """The configured symbols and every symbol the account has lent: a credit outlives its
+        cell, and its end is recorded nowhere else."""
+        try:
+            async with self._sf() as session:
+                lent = await lent_symbols(session, Scope(self._account))
+        except Exception:
+            log.exception("credit_history_lent_symbols_failed (fail-open)")
+            lent = frozenset()
+        return sorted(lent.union(self._symbols))
 
     async def _sync(self, symbol: str) -> tuple[int, int]:
         now = self._clock()

@@ -28,7 +28,7 @@ Mutation checks (one at a time; revert after each):
 * Widen a column grant to the whole table: the effective-privilege test fails.
 * Remove the REVOKE steps from d0e1f2a3b4c6's ``upgrade``: the effective-privilege test fails
   on the worst-case and stray builds.
-* Grant ``raw`` on ``ledger_observation_credit_history`` in f9a0b1c2d3e4: the effective-privilege
+* Grant ``raw`` on ``ledger_observation_offer_history`` in e1f2a3b4c5d7: the effective-privilege
   and payload-column tests fail.
 * Skip c2d3e4f5a6b7's revoke, or grant ``account_id`` of the archived event log: the
   effective-privilege test fails (table reads of the archive, or a column too many).
@@ -188,9 +188,10 @@ EXPECTED_TABLES: dict[str, set[str]] = {
 # (the archive keeps the column: ARCHIVE_COLUMNS).
 # dc9d9290c2c0: accepted_capital_basis_symbol loses unattributed_credits.
 _BASIS_SYMBOL = ("accepted_capital_basis_symbol", "SELECT")
+# a7d3f1c94e28: the observed credit history goes, with ledger_observation's two columns for it.
 EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
-    key: cols - {"deployment_environment"}
-    for key, cols in REVERSIBLE_COLUMNS.items() if key != _REQUEST_INSERT}
+    key: cols - {"deployment_environment", "credit_history_complete", "credit_history_pages"}
+    for key, cols in REVERSIBLE_COLUMNS.items() if key not in (_REQUEST_INSERT, _CREDIT_ENDS)}
 EXPECTED_COLUMNS[_BASIS_SYMBOL] = EXPECTED_COLUMNS[_BASIS_SYMBOL] - {"unattributed_credits"}
 # Before e4f5a6b7c8d9 revoked it, the web API could still insert the pre-switch evidence column.
 PRE_CONTRACT_COLUMNS = {
@@ -477,7 +478,6 @@ def test_the_match_grants_never_reach_the_payload_columns(head_db) -> None:
     _, engine, _ = head_db
     never = (
         ("ledger_observation_offer", "raw"), ("ledger_observation_offer_history", "raw"),
-        ("ledger_observation_credit_history", "raw"),
         ("ledger_observation", "evidence"), ("submission_attempt_journal", "normalized_payload"),
         ("submission_attempt_journal", "payload_sha256"),
         ("accepted_capital_basis", "scope_block"),

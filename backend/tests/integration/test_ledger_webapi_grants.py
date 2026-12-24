@@ -30,7 +30,7 @@ pytestmark = pytest.mark.integration
 _PREVIOUS = "b8c9d0e1f2a4"
 _FLAGS = (
     "wallets_complete", "offers_complete", "credits_complete", "loans_complete",
-    "offer_history_complete", "credit_history_complete", "trades_complete",
+    "offer_history_complete", "trades_complete",
 )
 # Written out here, not imported from the migration: the test is the second opinion.
 # At head: e1f2a3b4c5d7 added the match columns (``test_webapi_match_columns.py``); the
@@ -49,17 +49,12 @@ ALLOWED: dict[str, set[str]] = {
         "query_finished_at_ms", "first_digest", "confirmation_digest", *_FLAGS,
         # e1f2a3b4c5d7
         "history_requested_start_ms", "history_requested_end_ms", "history_oldest_mts_created",
-        "history_newest_mts_created", "offer_history_pages", "credit_history_pages",
+        "history_newest_mts_created", "offer_history_pages",
         "trades_requested_start_ms", "trades_requested_end_ms", "history_symbols",
         "first_page_counts",
     },
     "ledger_observation_offer": _OBSERVED_OFFER,
     "ledger_observation_offer_history": {*_OBSERVED_OFFER, "terminal_kind", "occurred_at_ms"},
-    # f9a0b1c2d3e4 (the execution history's credit ends)
-    "ledger_observation_credit_history": {
-        "observation_id", "venue_credit_id", "source_kind", "symbol", "amount", "rate",
-        "terminal_kind", "occurred_at_ms",
-    },
     "accepted_capital_basis": {
         "id", "exchange_account_id", "observation_id",
         "accept_revision", "attempt_seq_high_water", "accepted_at_ms",
@@ -108,9 +103,6 @@ DENIED = (
     ("ledger_observation_offer", "id"),
     ("ledger_observation_offer_history", "raw"),
     ("ledger_observation_offer_history", "id"),
-    ("ledger_observation_credit_history", "raw"),
-    ("ledger_observation_credit_history", "id"),
-    ("ledger_observation_credit_history", "period_days"),
     ("accepted_capital_basis", "scope_block"),
     ("accepted_capital_basis", "digest"),
     ("accepted_capital_basis_symbol", "block"),

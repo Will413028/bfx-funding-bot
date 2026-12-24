@@ -34,7 +34,6 @@ from typing import Any
 import pytest
 
 from bfx_funding_bot.modules.ledger import (
-    CreditHistory,
     OfferHistory,
     QuarantineMember,
     SymbolConservation,
@@ -467,10 +466,6 @@ async def lending_seen_one_read_after_its_fill(ledger: Any) -> None:
     await accept(ledger, _observation("900", credits=(loan("c1", "100"),), **filled), at=120_000)
 
 
-def closed(venue_id: str, amount: str, occurred: int, **kwargs: Any) -> Any:
-    return CreditHistory(_credit(venue_id, amount, **kwargs), "closed", occurred)
-
-
 async def opened_and_closed_inside_the_interval_with_its_fill(ledger: Any) -> None:
     await accept(ledger, _observation("1000"), at=10)
     await ledger.attempt("100", venue_offer_id="mine")
@@ -480,7 +475,6 @@ async def opened_and_closed_inside_the_interval_with_its_fill(ledger: Any) -> No
             "1000",
             history=(ended("mine", "100", "0", 1500),),
             trades=(_trade("mine", "100"),),
-            credit_history=(closed("c1", "100", 1600, opening=101_100),),
         ),
         at=1000,
     )
@@ -488,11 +482,7 @@ async def opened_and_closed_inside_the_interval_with_its_fill(ledger: Any) -> No
 
 async def previous_credit_that_closes_is_never_lending(ledger: Any) -> None:
     await accept(ledger, _observation("900", credits=(loan("c0", "100", 100_000),)), at=10)
-    await accept(
-        ledger,
-        _observation("1000", credit_history=(closed("c0", "100", 1600, opening=100_000),)),
-        at=1000,
-    )
+    await accept(ledger, _observation("1000"), at=1000)
 
 
 async def loan_turned_into_credits_counts_once(ledger: Any) -> None:
@@ -506,7 +496,6 @@ async def loan_turned_into_credits_counts_once(ledger: Any) -> None:
             credits=(loan("c1", "60"), loan("c2", "40")),
             history=(ended("mine", "100", "0", 1500),),
             trades=(_trade("mine", "100"),),
-            credit_history=(closed("l1", "100", 1600, opening=101_100, kind="loan"),),
         ),
         at=1000,
     )

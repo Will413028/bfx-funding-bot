@@ -467,7 +467,6 @@ async def record_resolution(session: AsyncSession, scope: Scope, resolution: Res
                 observation.credits_complete,
                 observation.loans_complete,
                 observation.offer_history_complete,
-                observation.credit_history_complete,
                 observation.trades_complete,
             )
         )

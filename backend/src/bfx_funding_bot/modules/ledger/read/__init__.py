@@ -23,6 +23,7 @@ from bfx_funding_bot.modules.ledger.read import (
     operator_reads,
     policy,
 )
+from bfx_funding_bot.modules.ledger.read.execution_history import CreditEnds
 
 
 def build_operator_reads() -> OperatorReads:
@@ -38,10 +39,13 @@ def build_operator_evidence() -> OperatorEvidence:
     )
 
 
-def build_execution_history(archive: ExecutionHistory) -> ExecutionHistory:
+def build_execution_history(
+    archive: ExecutionHistory, credit_ends: CreditEnds
+) -> ExecutionHistory:
     """The ledger's execution history: the journal above the switch, ``archive`` (the frozen
-    legacy event log) below it, behind one cursor (plan Q4)."""
-    return execution_history.LedgerExecutionHistory(archive)
+    legacy event log) below it, behind one cursor (plan Q4). ``credit_ends`` supplies the closed
+    credits, which the ledger does not store."""
+    return execution_history.LedgerExecutionHistory(archive, credit_ends)
 
 
 def build_policy_reader(scope: Scope) -> PolicyReader:

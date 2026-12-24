@@ -309,9 +309,9 @@ def _complete_evidence(terms: UnknownTerms, offers: tuple[Offer, ...]) -> MatchE
         UUID("33333333-3333-3333-3333-333333333333"), observed_at, observed_at + 1,
         Coverage(
             wallets_complete=True, offers_complete=True, credits_complete=True,
-            loans_complete=True, offer_history_complete=True, credit_history_complete=True,
+            loans_complete=True, offer_history_complete=True,
             wallet_pages=1, offer_pages=1, credit_pages=1, loan_pages=1,
-            offer_history_pages=1, credit_history_pages=1,
+            offer_history_pages=1,
             history_requested_start_ms=terms.started_at_ms,
             history_requested_end_ms=observed_at + 1,
             history_oldest_mts_created=terms.started_at_ms,

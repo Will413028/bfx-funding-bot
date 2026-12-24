@@ -1,7 +1,7 @@
 """Bitfinex observation adapter: the venue reads behind the ledger's observation cycle.
 
-One budget covers both active reads and every symbol's four history streams.
-The default 48 slots allow eight active requests plus 4 * 5 pages * 2 symbols.
+One budget covers both active reads and every symbol's two history streams.
+The default 28 slots allow eight active requests plus 2 * 5 pages * 2 symbols.
 Four slots are reserved for confirmation: history exhaustion must produce
 incomplete evidence, rather than starve the mandatory active confirmation.
 """
@@ -26,7 +26,6 @@ from bfx_funding_bot.modules.execution.protocols import AccountContext
 from bfx_funding_bot.modules.ledger import (
     Coverage,
     Credit,
-    CreditHistory,
     Observation,
     ObservationWindow,
     Offer,
@@ -40,13 +39,13 @@ from bfx_funding_bot.modules.ledger import (
 from bfx_funding_bot.modules.observability import alerts
 
 HISTORY_PAGE_CAP = 5
-# 8 active requests + 4 streams * 5 pages * 2 symbols, of which the last four stay reserved for
+# 8 active requests + 2 streams (offers, trades) * 5 pages * 2 symbols, of which the last four stay reserved for
 # the confirmation read. By-id lookups of vanished offers come out of the same budget:
 # ceil(vanished offers of a symbol / 25) requests per symbol, so one vanished offer costs one
 # request and the worst case is ceil(n / 25) + (symbols - 1) when n offers vanished at once.
 # A budget that runs out is not a stall: the affected ids take the grace -> unconfirmed-end
 # path (cause ``cap_exhausted``), where conservation judges them by trades.
-OBSERVATION_REQUEST_CAP = 8 + 4 * HISTORY_PAGE_CAP * 2
+OBSERVATION_REQUEST_CAP = 8 + 2 * HISTORY_PAGE_CAP * 2
 # Venue history may lag an offer's end. Whatever stops a vanished id from getting a terminal
 # answer (not returned, request failed, cap exhausted, unparseable row) is retried each cycle
 # inside this grace, measured in this process from the first sighting of that id without an
@@ -142,14 +141,6 @@ def normalize_credit(row: CreditObservation) -> Credit:
     return _credit(row)
 
 
-def normalize_credit_history(row: CreditObservation) -> CreditHistory:
-    # Any close reason ends the credit; production history holds "CLOSED" and
-    # "CLOSED (no more position)" besides used/expired/reduced.
-    if not _variant(row.status, "CLOSED"):
-        raise ValueError(f"unknown {row.source_kind} history status: {row.status}")
-    return CreditHistory(_credit(row), "closed", row.mts_updated)
-
-
 def normalize_trade(row: TradeObservation) -> Trade:
     return Trade(row.trade_id, row.symbol, str(row.offer_id), row.amount,
                  row.rate, row.period_days, row.mts_create, row.maker)
@@ -207,7 +198,11 @@ class BitfinexVenueObservation:
                       await self._rest.fetch_active_loan_observations(ctx=self._ctx, budget=budget))
         return Observation(
             wallets, offers, credits + loans,
-            Coverage(True, True, True, True, False, False, 1, 1, 1, 1, 0, 0),  # noqa: FBT003
+            Coverage(
+                wallets_complete=True, offers_complete=True, credits_complete=True,
+                loans_complete=True, offer_history_complete=False,
+                wallet_pages=1, offer_pages=1, credit_pages=1, loan_pages=1, offer_history_pages=0,
+            ),
             self._clock_ms(),
         )
 
@@ -328,40 +323,28 @@ class BitfinexVenueObservation:
                          | {credit.symbol for credit in active.credits}
                          | window.anchor_symbols | vanished.keys())
         ends: list[_OfferEnds] = []
-        credits: list[CoveredHistory[CreditHistory]] = []
         trades: list[CoveredHistory[Trade]] = []
         for symbol in symbols:
             ends.append(await self._offer_history(
                 symbol, vanished.get(symbol, []), start_ms=start_ms, end_ms=end_ms, budget=budget))
-            credits.append(await self._history(
-                self._rest.fetch_credit_history_observations, normalize_credit_history,
-                stream="credits", symbol=symbol, start_ms=start_ms, end_ms=end_ms, budget=budget))
-            credits.append(await self._history(
-                self._rest.fetch_loan_history_observations, normalize_credit_history,
-                stream="loans", symbol=symbol, start_ms=start_ms, end_ms=end_ms, budget=budget))
             trades.append(await self._history(
                 self._rest.fetch_trade_observations, normalize_trade,
                 stream="trades", symbol=symbol, start_ms=start_ms, end_ms=end_ms, budget=budget))
         offers = [end.windowed for end in ends]  # coverage: the windowed query only
-        history: list[CoveredHistory[OfferHistory] | CoveredHistory[CreditHistory]] = [*offers, *credits]
         # R-e: one shared requested range; never manufacture a broader range
         # than the covered pager reports. A mismatched range fails closed.
         history_range_matches = all((h.requested_start_ms, h.requested_end_ms) ==
-                                    (start_ms, end_ms) for h in history)
+                                    (start_ms, end_ms) for h in offers)
         trade_range_matches = all((h.requested_start_ms, h.requested_end_ms) ==
                                   (start_ms, end_ms) for h in trades)
         created = [h.offer.mts_created for stream in offers for h in stream.rows]
-        created.extend(h.credit.mts_created for stream in credits for h in stream.rows
-                       if h.credit.mts_created is not None)
         coverage = replace(
             active.coverage,
             offer_history_complete=(history_range_matches and all(h.complete for h in offers)
                                     and all(end.resolved for end in ends)),
-            credit_history_complete=history_range_matches and all(h.complete for h in credits),
             offer_history_pages=sum(h.pages for h in offers),
-            credit_history_pages=sum(h.pages for h in credits),
-            history_requested_start_ms=history[0].requested_start_ms if history else start_ms,
-            history_requested_end_ms=history[0].requested_end_ms if history else end_ms,
+            history_requested_start_ms=offers[0].requested_start_ms if offers else start_ms,
+            history_requested_end_ms=offers[0].requested_end_ms if offers else end_ms,
             history_oldest_mts_created=min(created) if created else None,
             history_newest_mts_created=max(created) if created else None,
             trades_complete=trade_range_matches and all(h.complete for h in trades),
@@ -376,7 +359,6 @@ class BitfinexVenueObservation:
                         unconfirmed_ends=tuple(sorted(i for end in ends for i in end.unconfirmed)),
                         offer_history=tuple(row for end in ends
                                             for row in (*end.windowed.rows, *end.by_id)),
-                        credit_history=tuple(row for h in credits for row in h.rows),
                         trades=tuple(row for h in trades for row in h.rows))
         confirmation_started_at_ms = self._clock_ms()
         budget.request_cap = self._request_cap

@@ -138,6 +138,13 @@ def _has_attribution_columns(conn) -> bool:
     )))
 
 
+def _has_credit_history(conn) -> bool:
+    """Whether this database is older than a7d3f1c94e28, so an observation still records the
+    venue's credit history."""
+    return bool(conn.scalar(text(
+        "SELECT to_regclass('public.ledger_observation_credit_history') IS NOT NULL")))
+
+
 def _other_account(conn) -> str:
     """A second exchange account, for the rows a scope guard must refuse."""
     other = str(uuid4())
@@ -160,6 +167,7 @@ def _observation_sql(
     legacy: bool = False,
     account: str = _A,
     realm: bool = False,
+    credit_history: bool = False,
 ) -> str:
     state = str(accepted).lower()
     coverage = str(complete).lower()
@@ -168,16 +176,18 @@ def _observation_sql(
     # ``legacy``: before d4e5f6a7b8c9 the header had no trade coverage.
     trade_column, trade_value = ("", "") if legacy else ("trades_complete, ", f"{trades}, ")
     realm_column, realm_value = _realm(realm)
+    history_column, history_value = (
+        ("credit_history_complete, ", f"{coverage}, ") if credit_history else ("", ""))
     return f"""INSERT INTO ledger_observation (
       id, query_id, exchange_account_id, {realm_column}schema_version,
       query_finished_at_ms, confirmation_finished_at_ms,
       accept_revision, wallets_complete, offers_complete,
-      credits_complete, loans_complete, offer_history_complete, credit_history_complete,
-      {trade_column}first_digest, confirmation_digest, accepted, evidence)
+      credits_complete, loans_complete, offer_history_complete,
+      {history_column}{trade_column}first_digest, confirmation_digest, accepted, evidence)
       VALUES ('{observation_id}', '{query_id}', '{account}', {realm_value}1,
       {finished_at_ms}, {finished_at_ms + 1}, {accepted_revision}, {coverage}, {coverage},
-      {coverage}, {coverage}, {coverage}, {coverage},
-      {trade_value}'{first}', '{confirmation}', {state}, '{{}}')"""
+      {coverage}, {coverage}, {coverage},
+      {history_value}{trade_value}'{first}', '{confirmation}', {state}, '{{}}')"""
 
 
 def _offer_sql(offer_id: str, venue_id: str, symbol: str) -> str:
@@ -279,6 +289,7 @@ def _seed(conn, *, old_member: bool = False, pre_verdict: bool = False) -> None:
     unattributed_value = "\n      0," if attributed else ""
     attribution_column = ", attribution_basis" if attributed else ""
     attribution_value = ", 'trade'" if attributed else ""
+    has_history = _has_credit_history(conn)
     statements = (
         f"INSERT INTO exchange_accounts(id,venue,label) VALUES ('{_A}','bitfinex','ledger')",
         f"""INSERT INTO capital_policy_revisions(id,
@@ -302,7 +313,8 @@ def _seed(conn, *, old_member: bool = False, pre_verdict: bool = False) -> None:
       VALUES ('{_A}',{realm_value}
       0)""",
         _query_sql(_QID, 1, realm=realm),
-        _observation_sql(_O, _QID, accepted=True, legacy=old_member, realm=realm),
+        _observation_sql(_O, _QID, accepted=True, legacy=old_member, realm=realm,
+                         credit_history=has_history),
         f"""INSERT INTO ledger_observation_wallet(observation_id,
       wallet_type,
       currency,
@@ -357,7 +369,7 @@ def _seed(conn, *, old_member: bool = False, pre_verdict: bool = False) -> None:
       'cancelled',
       3,
       '{{}}')""",
-        f"""INSERT INTO ledger_observation_credit_history(id,
+        *((f"""INSERT INTO ledger_observation_credit_history(id,
       observation_id,
       venue_credit_id,
       source_kind,
@@ -376,7 +388,7 @@ def _seed(conn, *, old_member: bool = False, pre_verdict: bool = False) -> None:
       'CLOSED',
       'closed',
       3,
-      '{{}}')""",
+      '{{}}')""",) if has_history else ()),
         f"""INSERT INTO venue_offer_mirror(exchange_account_id,{realm_column}
       venue_offer_id,
       symbol,
@@ -754,10 +766,7 @@ def test_immutable_rows_reject_update_delete_truncate(seeded) -> None:
 
 
 def test_mirror_terminal_cannot_clear_or_reappear(seeded) -> None:
-    for table, evidence, kind in (
-        ("venue_offer_mirror", _H, "cancelled"),
-        ("venue_credit_mirror", _HC, "closed"),
-    ):
+    for table, evidence, kind in (("venue_offer_mirror", _H, "cancelled"),):
         with seeded.begin() as conn:
             conn.exec_driver_sql(
                 f"UPDATE {table} SET present_in_latest_accepted_snapshot=false, "
@@ -961,20 +970,16 @@ def test_duplicate_facts_and_scope_mismatch_fail(seeded) -> None:
             conn.exec_driver_sql(statement)
 
 
-def test_credit_and_loan_members_match_detail_or_history_and_scope(seeded) -> None:
+def test_credit_and_loan_members_match_detail_and_scope(seeded) -> None:
     with seeded.begin() as conn:
         conn.exec_driver_sql(_member_sql("credit", "credit-1"))
         for kind, venue_id, table in (
-            ("credit", "credit-history-only", "ledger_observation_credit_history"),
             ("loan", "loan-detail", "ledger_observation_credit"),
-            ("loan", "loan-history-only", "ledger_observation_credit_history"),
         ):
-            extra = ", terminal_kind, occurred_at_ms" if table.endswith("history") else ""
-            tail = ", 'closed', 3" if extra else ""
             conn.exec_driver_sql(
                 f"INSERT INTO {table} "
-                f"(id, observation_id, venue_credit_id, source_kind, symbol, amount, status, raw{extra}) "
-                f"VALUES ('{uuid4()}', '{_O}', '{venue_id}', '{kind}', 'fUST', 1, 'CLOSED', '{{}}'{tail})"
+                f"(id, observation_id, venue_credit_id, source_kind, symbol, amount, status, raw) "
+                f"VALUES ('{uuid4()}', '{_O}', '{venue_id}', '{kind}', 'fUST', 1, 'CLOSED', '{{}}')"
             )
             conn.exec_driver_sql(_member_sql(kind, venue_id))
 

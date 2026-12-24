@@ -62,4 +62,7 @@ def test_the_migration_covers_exactly_those_columns() -> None:
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
     expected = {(t.name, c.name, bool(c.nullable)) for t, c in _json_columns() if _checked(t, c)}
-    assert set(migration.COLUMNS) == expected
+    # a7d3f1c94e28 dropped this table after that migration covered it.
+    dropped = {("ledger_observation_credit_history", "raw", False),
+               ("ledger_observation_credit_history", "flags", True)}
+    assert set(migration.COLUMNS) - dropped == expected

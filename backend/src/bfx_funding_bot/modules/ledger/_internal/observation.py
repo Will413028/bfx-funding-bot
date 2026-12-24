@@ -16,11 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bfx_funding_bot.modules.ledger import (
     CREDIT_STATUSES,
-    CREDIT_TERMINAL_KINDS,
     OFFER_STATUSES,
     OFFER_TERMINAL_KINDS,
     Acceptance,
-    CreditHistory,
     JsonObject,
     Observation,
     OfferHistory,
@@ -43,7 +41,6 @@ from bfx_funding_bot.modules.ledger.read.basis import previous_basis
 from bfx_funding_bot.modules.ledger.read.quarantine import unresolved_quarantines
 from bfx_funding_bot.modules.ledger.tables import (
     CapitalCommandClockRow,
-    LedgerObservationCreditHistoryRow,
     LedgerObservationCreditRow,
     LedgerObservationOfferHistoryRow,
     LedgerObservationOfferRow,
@@ -147,7 +144,6 @@ def _validate(observation: Observation) -> None:  # noqa: C901, PLR0912
             coverage.credit_pages,
             coverage.loan_pages,
             coverage.offer_history_pages,
-            coverage.credit_history_pages,
         )
     ):
         raise ValueError("negative page count")
@@ -191,7 +187,7 @@ def _validate(observation: Observation) -> None:  # noqa: C901, PLR0912
         ):
             raise ValueError("invalid offer")
         _check_json(offer.raw)
-    for credit in (*observation.credits, *(item.credit for item in observation.credit_history)):
+    for credit in observation.credits:
         if (
             credit.source_kind not in ("credit", "loan")
             or not credit.venue_credit_id
@@ -211,9 +207,6 @@ def _validate(observation: Observation) -> None:  # noqa: C901, PLR0912
     if any(
         item.occurred_at_ms < 0 or item.terminal_kind not in OFFER_TERMINAL_KINDS
         for item in observation.offer_history
-    ) or any(
-        item.occurred_at_ms < 0 or item.terminal_kind not in CREDIT_TERMINAL_KINDS
-        for item in observation.credit_history
     ):
         raise ValueError("invalid terminal history")
     if any(not offer_id for offer_id in observation.unconfirmed_ends) or len(
@@ -235,7 +228,7 @@ def _validate(observation: Observation) -> None:  # noqa: C901, PLR0912
     digest_bytes(observation)
 
 
-async def accept_observation(  # noqa: C901, PLR0912, PLR0913, PLR0917
+async def accept_observation(  # noqa: C901, PLR0913, PLR0917
     session: AsyncSession,
     scope: Scope,
     handle: QueryHandle,
@@ -246,7 +239,7 @@ async def accept_observation(  # noqa: C901, PLR0912, PLR0913, PLR0917
     """Store matched full observations; an accepted one also gets its capital basis."""
     _validate(first)
     _validate(confirmation)
-    if confirmation.offer_history or confirmation.credit_history or confirmation.trades:
+    if confirmation.offer_history or confirmation.trades:
         raise ValueError("confirmation must contain active state only")
     if not (
         handle.started_at_ms
@@ -310,12 +303,10 @@ async def accept_observation(  # noqa: C901, PLR0912, PLR0913, PLR0917
             credits_complete=coverage.credits_complete,
             loans_complete=coverage.loans_complete,
             offer_history_complete=coverage.offer_history_complete,
-            credit_history_complete=coverage.credit_history_complete,
             trades_complete=coverage.trades_complete,
             trades_requested_start_ms=coverage.trades_requested_start_ms,
             trades_requested_end_ms=coverage.trades_requested_end_ms,
             offer_history_pages=coverage.offer_history_pages,
-            credit_history_pages=coverage.credit_history_pages,
             history_requested_start_ms=coverage.history_requested_start_ms,
             history_requested_end_ms=coverage.history_requested_end_ms,
             history_oldest_mts_created=coverage.history_oldest_mts_created,
@@ -357,7 +348,6 @@ async def accept_observation(  # noqa: C901, PLR0912, PLR0913, PLR0917
     for trade in _unique(first.trades, lambda x: x.trade_id).values():
         session.add(LedgerObservationTradeRow(observation_id=observation_id, **asdict(trade)))
     offer_history: dict[str, tuple[UUID, OfferHistory]] = {}
-    credit_history: dict[tuple[str, str], tuple[UUID, CreditHistory]] = {}
     for item in first.offer_history:
         row_id = uuid4()
         session.add(
@@ -372,28 +362,10 @@ async def accept_observation(  # noqa: C901, PLR0912, PLR0913, PLR0917
         previous = offer_history.get(item.offer.venue_offer_id)
         if previous is None or item.occurred_at_ms > previous[1].occurred_at_ms:
             offer_history[item.offer.venue_offer_id] = (row_id, item)
-    for credit_item in first.credit_history:
-        row_id = uuid4()
-        session.add(
-            LedgerObservationCreditHistoryRow(
-                id=row_id,
-                observation_id=observation_id,
-                terminal_kind=credit_item.terminal_kind,
-                occurred_at_ms=credit_item.occurred_at_ms,
-                **asdict(credit_item.credit),
-            )
-        )
-        credit_key = (credit_item.credit.source_kind, credit_item.credit.venue_credit_id)
-        credit_previous = credit_history.get(credit_key)
-        if (
-            credit_previous is None
-            or credit_item.occurred_at_ms > credit_previous[1].occurred_at_ms
-        ):
-            credit_history[credit_key] = (row_id, credit_item)
     await session.flush()
     if accepted:
         await _mirror_offers(session, scope, observation_id, first, offer_history)
-        await _mirror_credits(session, scope, observation_id, first, credit_history)
+        await _mirror_credits(session, scope, observation_id, first)
         await write_basis(session, scope, observation_id)
     return Acceptance(
         "accepted" if accepted else "fenced", observation_id, first_digest, confirmation_digest
@@ -469,21 +441,17 @@ async def _mirror_offers(
 
 
 async def _mirror_credits(
-    session: AsyncSession,
-    scope: Scope,
-    observation_id: UUID,
-    first: Observation,
-    history: dict[tuple[str, str], tuple[UUID, CreditHistory]],
+    session: AsyncSession, scope: Scope, observation_id: UUID, first: Observation
 ) -> None:
+    """The active credits and loans; one no longer listed stays, marked absent."""
     observed = _unique(first.credits, lambda x: (str(x.source_kind), x.venue_credit_id))
-    ids = [key[1] for key in (*observed, *history)]
     rows = (
         await session.scalars(
             select(VenueCreditMirrorRow).where(
                 VenueCreditMirrorRow.exchange_account_id == scope.exchange_account_id,
                 or_(
                     VenueCreditMirrorRow.present_in_latest_accepted_snapshot,
-                    VenueCreditMirrorRow.venue_credit_id.in_(ids),
+                    VenueCreditMirrorRow.venue_credit_id.in_([key[1] for key in observed]),
                 ),
             )
         )
@@ -493,33 +461,12 @@ async def _mirror_credits(
         credit = observed.get(credit_key)
         if credit is None:
             row.present_in_latest_accepted_snapshot = False
-            row.last_accepted_observation_id = observation_id
-            terminal = history.get(credit_key)
-            if (
-                terminal is not None
-                and row.terminal_evidence_id is None
-                and row.symbol == terminal[1].credit.symbol
-            ):
-                row.terminal_evidence_id, row.terminal_kind = terminal[0], terminal[1].terminal_kind
-        elif row.terminal_evidence_id is not None:
-            await _quarantine_reappearance(
-                session,
-                scope,
-                observation_id,
-                credit.source_kind,
-                credit.venue_credit_id,
-                credit.symbol,
-                credit.amount,
-                first.finished_at_ms,
-            )
-            row.present_in_latest_accepted_snapshot = False
-            row.last_accepted_observation_id = observation_id
         else:
             for name, value in asdict(credit).items():
                 if name != "raw":
                     setattr(row, name, value)
             row.present_in_latest_accepted_snapshot = True
-            row.last_accepted_observation_id = observation_id
+        row.last_accepted_observation_id = observation_id
     for credit_key, credit in observed.items():
         if credit_key not in existing:
             data = asdict(credit)
@@ -529,8 +476,6 @@ async def _mirror_credits(
                     exchange_account_id=scope.exchange_account_id,
                     last_accepted_observation_id=observation_id,
                     present_in_latest_accepted_snapshot=True,
-                    terminal_evidence_id=None,
-                    terminal_kind=None,
                     **data,
                 )
             )

@@ -119,7 +119,7 @@ async def _fenced(book: Book, history: tuple[OfferHistory, ...]) -> None:
     await book.begin()
     observation = replace(_observation(history=history), finished_at_ms=2)
     confirmation = replace(
-        observation, finished_at_ms=4, offer_history=(), credit_history=(), trades=(),
+        observation, finished_at_ms=4, offer_history=(), trades=(),
     )
     async with book.factory.begin() as session:
         result = await OBSERVATIONS.accept(
