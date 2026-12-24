@@ -376,6 +376,80 @@ async def vanished_offer_without_history(ledger: Any) -> None:
     await accept(ledger, _observation("1000"), at=1000)
 
 
+async def lent_and_repaid_between_two_reads(ledger: Any) -> None:
+    """Incident 2026-12-12: a loan lived seconds; the venue's credit history does not show it yet."""
+    await accept(ledger, _observation("1000"), at=10)
+    await ledger.attempt("100", venue_offer_id="mine")
+    await accept(ledger, _observation("900", offers=(_offer("mine", "100"),)), at=500)
+    await accept(
+        ledger,
+        _observation(
+            "1000",
+            history=(ended("mine", "100", "0", 1500),),
+            trades=(_trade("mine", "100"),),
+        ),
+        at=1000,
+    )
+
+
+async def unseen_repaid_fill_does_not_hide_other_lending(ledger: Any) -> None:
+    """A fill whose loan is gone and an equal credit no trade explains must not cancel out."""
+    await accept(ledger, _observation("900", offers=(_offer("web", "100"),)), at=10)
+    await accept(
+        ledger,
+        _observation(
+            "900",
+            credits=(loan("c2", "100", 101_200),),
+            history=(ended("web", "100", "0", 1500),),
+            trades=(_trade("web", "100"),),
+        ),
+        at=1000,
+    )
+
+
+async def offer_known_only_by_its_trade(ledger: Any) -> None:
+    """Placed and filled between two reads while its terminal row is still missing."""
+    await accept(ledger, _observation("1000"), at=20_000)
+    await ledger.attempt("100", venue_offer_id="mine")
+    await accept(
+        ledger,
+        _observation("900", credits=(loan("c1", "100"),), trades=(_trade("mine", "100"),)),
+        at=30_000,
+    )
+
+
+async def existing_lending_grows(ledger: Any) -> None:
+    """An offer filled 50, but the growth is on a lending no trade of this window opened."""
+    await accept(
+        ledger,
+        _observation(
+            "900", offers=(_offer("web", "50"),), credits=(loan("c0", "100", 100_000),)
+        ),
+        at=10,
+    )
+    await accept(
+        ledger,
+        _observation(
+            "850",
+            credits=(loan("c0", "150", 100_000),),
+            history=(ended("web", "50", "0", 1500),),
+            trades=(_trade("web", "50"),),
+        ),
+        at=1000,
+    )
+
+
+async def lending_seen_one_read_after_its_fill(ledger: Any) -> None:
+    """The fill was read in the previous interval; its credit appears now, its trade still listed."""
+    await accept(ledger, _observation("900", offers=(_offer("web", "100"),)), at=100_000)
+    filled = {
+        "history": (ended("web", "100", "0", 101_500),),
+        "trades": (_trade("web", "100"),),
+    }
+    await accept(ledger, _observation("900", **filled), at=110_000)
+    await accept(ledger, _observation("900", credits=(loan("c1", "100"),), **filled), at=120_000)
+
+
 def closed(venue_id: str, amount: str, occurred: int, **kwargs: Any) -> Any:
     return CreditHistory(_credit(venue_id, amount, **kwargs), "closed", occurred)
 
@@ -490,6 +564,14 @@ MATRIX = {
         (cancel_plus_unexplained_credit, ("unexplained_lending", "50", "0", 0)),
         (loan_end_plus_unexplained_credit, ("unexplained_lending", "70", "0", 0)),
         (fill_without_credit, ("unexplained_lending", "-60", "60", 0)),
+        (lent_and_repaid_between_two_reads, ("conserved", "-100", "0", 0)),
+        (
+            unseen_repaid_fill_does_not_hide_other_lending,
+            ("unexplained_lending", "100", "100", 0),
+        ),
+        (offer_known_only_by_its_trade, ("conserved", "0", "0", 0)),
+        (existing_lending_grows, ("unexplained_lending", "50", "50", 0)),
+        (lending_seen_one_read_after_its_fill, ("conserved", "100", "0", 0)),
         (lent_rise_with_no_offer_movement, ("unexplained_lending", "60", "0", 0)),
         (lent_rise_beside_a_resting_foreign_offer, ("unexplained_lending", "60", "0", 0)),
         (credit_split_by_the_venue, ("conserved", "0", "0", 0)),
