@@ -457,7 +457,7 @@ async def test_a_filled_offers_credit_leaves_its_cells_exposure(book) -> None:
     await book.accept(
         _observation(
             "800",
-            credits=(_credit("c1", "200", opening=101_150),),
+            credits=(_credit("c1", "200", opening=101_100),),
             history=(OfferHistory(_offer("101", "200", "0"), "executed", 5000),),
             trades=(_trade("101", "200"),),
         )
@@ -575,6 +575,7 @@ async def test_partial_fill_does_not_add_original_reservation(book) -> None:
             "800",
             offers=(_offer("offer-1", "200", "50"),),
             credits=(_credit("c1", "150", opening=101_100),),
+            trades=(_trade("offer-1", "150"),),
         )
     )
     view = _view(await book.read())
@@ -785,8 +786,7 @@ async def test_terminal_history_allows_venue_clock_tolerance(book, occurred, ref
     executed = _offer("offer-1", "200", "0", created=101_150)
     await book.accept(
         _observation(
-            "800",
-            credits=(_credit("61621685", "200", kind="loan", opening=101_150),),
+            "800",  # no loan: this is about dating the offer's end, not about lending
             history=(OfferHistory(executed, "executed", occurred),),
         )
     )

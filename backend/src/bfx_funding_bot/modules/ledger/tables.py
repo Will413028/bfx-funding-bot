@@ -895,8 +895,9 @@ class AcceptedCapitalBasisSymbolRow(Base):
     foreign_offers: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
     block: Mapped[dict[str, Any] | None] = mapped_column(_JSON)
     # Conservation verdict against the scope's previous accepted basis
-    # (``ledger/conservation.py``); stored with the basis it was computed on. ``lent_unexplained``
-    # is signed: new lending less what offers filled.
+    # (``ledger/conservation.py``); stored with the basis it was computed on. On
+    # ``unexplained_lending`` ``lent_unexplained`` is the lending no trade explains; otherwise it
+    # is new lending less what offers filled (negative: a fill whose lending was never seen).
     conservation: Mapped[str] = mapped_column(Text, nullable=False)
     lent_unexplained: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
     foreign_executed: Mapped[Decimal] = mapped_column(Numeric, nullable=False)

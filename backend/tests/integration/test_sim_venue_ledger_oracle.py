@@ -459,6 +459,32 @@ async def test_a_fill_between_the_reads_makes_that_observation_unacceptable_and_
     assert verdicts == ["conserved"]
 
 
+async def test_a_loan_repaid_between_two_reads_is_conserved_while_its_history_is_late(
+        rig_factory) -> None:
+    """Incident 2026-12-12: filled and repaid between two reads, the closed credit not yet listed."""
+    rig = await rig_factory(5, None)
+    rig.venue._config = replace(rig.venue._config, history_lag_ms=10 * 60_000)
+    await rig.observe_accepted()
+    submitted = await rig.submit(days=2)
+    await rig.observe_accepted()  # the offer rests, observed
+    offer = rig.venue.state.offers[int(submitted.venue_offer_id)]
+    rig.feed.add_trades("fUST", [trade(rig.clock.now + 60_000,
+                                       str(offer.queue_ahead + offer.amount_original),
+                                       offer.period, str(offer.rate))])
+    rig.clock.advance(2 * DAY + 2 * 60_000)
+
+    assert (await rig.observe()).decision == "accepted"
+    assert [lent.status for lent in rig.venue.state.lendings.values()] == ["CLOSED (expired)"]
+    async with rig.factory() as session:
+        hidden = await session.scalar(text("SELECT count(*) FROM ledger_observation_credit_history"))
+        verdict = (await session.execute(text(
+            "SELECT conservation, lent_unexplained FROM accepted_capital_basis_symbol s "
+            "JOIN accepted_capital_basis b ON b.id = s.basis_id WHERE s.symbol = 'fUST' "
+            "ORDER BY b.accepted_at_ms DESC LIMIT 1"))).one()
+    assert hidden == 0
+    assert tuple(verdict) == ("conserved", -offer.amount_original)
+
+
 @pytest.mark.parametrize("offers_filter", ["create", "update"])
 async def test_the_ledger_sees_the_end_of_an_old_offer(rig_factory, offers_filter: str) -> None:
     """F2: an offer far older than the history window ends; the ledger finds its terminal row by id.

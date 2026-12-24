@@ -15,8 +15,8 @@ trigger                       raised where
                               was submitted (classifier ``offer_amount_conflict``)
 ``identity_conflict``         the ledger and the venue, or two ledger records,
                               disagree about who or what a commitment is
-``venue_lent_above_ledger``   a confirmed snapshot shows more lent than the
-                              ledger, our fills and foreign fills can explain
+``venue_lent_above_ledger``   a confirmed snapshot shows lending that no trade
+                              explains, or an offer whose fill is contradictory
 ``command_rate_exceeded``     the command gate kept throttling venue writes
 ============================= ===============================================
 
@@ -124,7 +124,7 @@ CAPITAL_BLOCK_TRIGGERS: dict[str, str] = {
         "inconsistent_policy_pointer",
     ), IDENTITY_CONFLICT),
     # Ledger conservation (S1-3e5c): the accepted basis stored lending that no
-    # observed offer and no foreign execution explains.
+    # trade explains, or a fill whose evidence disagrees.
     "venue_lent_above_ledger": VENUE_LENT_ABOVE_LEDGER,
 }
 # Ledger refusals that deliberately stay transient: more attempts since the

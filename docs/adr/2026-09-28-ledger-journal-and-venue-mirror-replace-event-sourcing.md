@@ -142,7 +142,7 @@ S1-3e／S1-3e5 唯讀 pre-flight 發現：ledger 沒有 conservation（`rg -il '
   - Trade-off：(1) 會讓 venue 暫時異常變成重啟迴圈，違反放貸全自動；(2) 的代價是要多一個連續未 accept 的計數與告警，避免靜默卡住。
 - **O2／O3（排程與契約細節）**：UNKNOWN 中性 matcher 與自動 resolver 放進 3e，3c3c 只剩 R6 自動結案；ledger 的 `resolution_context` 回傳最新的 accepted observation ref。
 - 落地：PR #90–#100（S1-3e1～3e5e），prod `1fdeb90a`（deploy ledger #166）。來源：2026-10-03 Will 的決定與唯讀 pre-flight（計畫檔未進 repo，結論已收進本段）。paper／shadow 改接 ledger 另見 [2026-10-03-simulation-runs-the-ledger-on-a-simulated-venue](2026-10-03-simulation-runs-the-ledger-on-a-simulated-venue.md)。
-- 重新評估條件：`unexplained_lending` 的誤判每週超過 1 次（先查是否為 history 窗口問題，見下一段 Amendment）；出現外部使用者資金時，見 Revocation Triggers 的 double-entry 條款。
+- （2026-12-24 已觸發，見該日 Amendment）重新評估條件：`unexplained_lending` 的誤判每週超過 1 次（先查是否為 history 窗口問題，見下一段 Amendment）；出現外部使用者資金時，見 Revocation Triggers 的 double-entry 條款。
 
 ## Amendment (2026-10-04): 消失的 offer 依 id 查終態，查不到時以成交紀錄定量
 
@@ -172,3 +172,28 @@ S1-3e／S1-3e5 唯讀 pre-flight 發現：ledger 沒有 conservation（`rg -il '
 D3' 的「operator outbox 維持現有『immutable request＋一次終態』機制」由 [2026-10-08-operator-requests-insert-only-with-insert-once-outcome](2026-10-08-operator-requests-insert-only-with-insert-once-outcome.md) 取代：請求列只准新增，終態另寫 insert-once outcome 表（PK＝`request_id`），與 attempt／outcome／resolution 同型。policy／trading state 的 head 指標不受影響。
 
 （2026-10-08 再修訂：上一段由 [2026-10-08-operator-requests-keep-state-effects-carry-request-id](2026-10-08-operator-requests-keep-state-effects-carry-request-id.md) 取代——outbox 保留請求列的狀態欄，bot 只有 worker 欄位的 UPDATE 權，不列欄位的 trigger 只准終態一次；效果列帶 typed `operator_request_id` 指回請求。）
+
+## Amendment (2026-12-24): 借款由成交紀錄解釋，看不到的借款不停機
+
+取代 2026-10-03b 的 D-a 中「新增放貸必須等於成交、不論正負都判」；逐筆對帳、offer 端規則與持久化不變。
+
+- **事實**：
+  - 2026-12-12 與 12-14 各誤停一次：借款活 7–12 秒，在兩次讀取之間借了又還（[事故紀錄](../incidents/2026-12-12-halts-on-loans-repaid-between-two-reads.md)）。
+  - 為此而抓的已結束借款歷史，73,223 次對帳讀到 0 列。交易所的歷史會晚到；0 列是否全由延遲造成，沒有確認。
+  - funding trade 沒有晚到過：對帳上線後的 135 筆借款，全部對得到同毫秒、同天期的成交，而且金額不超過成交。
+- **Options**：
+  - A 以成交為準，借款只做單向檢查。
+  - B 有成交、沒借款時等一段時間再判。
+  - C 只把負差額改成告警。
+  - D 改以 WebSocket 事件為主。
+  - E double-entry 帳本。
+- **決策（Will 2026-12-24）：選 A**。
+  - 每個借款 key（天期、開始時間）的金額，不得超過「上一個 basis 的金額」與「同 key 成交合計」較大者；超過的部分合計大於 epsilon 就是 `unexplained_lending` → HALT。各 key 不互相抵銷。
+  - 只從成交得知的 offer（終態列還沒出現）以成交定量，不算衝突。
+  - 有成交、看不到借款：差額記在 basis 的 `lent_unexplained`（負值），不停機。總額下降由既有的 `nav_drop` 告警。
+- **Trade-off**：
+  - 放棄的保護：成交後借款與本金都不見時，不再停機，跌幅達 `nav_drop` 門檻才告警。停機追不回那筆錢，而原規則兩次觸發都是誤判。
+  - 換到的：不再依賴晚到的歷史；原本會互相抵銷的異常也抓得到。
+  - 不選 B：延遲沒有上限，等待窗只是把誤判變少。不選 C：保留無效的抓取與互相抵銷的漏洞。不選 D：斷線會漏事件，仍要對帳。不選 E：只有自有資金，見 Revocation Triggers。
+- **後續**：下一個 release 刪除已結束借款歷史的抓取、資料表與 `credit_history_*` 欄位（需要 migration）。
+- **重新評估條件**：出現成交比借款晚到，或兩者的時間、天期對不上（症狀是 `lent_unexplained` 為正的誤停）。

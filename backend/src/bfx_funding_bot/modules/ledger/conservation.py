@@ -1,31 +1,30 @@
 """Per-symbol conservation of lent capital between two accepted bases, by venue id.
 
-Pure: no storage, no clock. Between the previous accepted basis P and this one C
-a symbol's lending may rise only by what offers filled in the interval, and
-every fill must show up as new lending. Both sides are reconciled by venue id,
-so no time window is applied to either and nothing is counted twice:
+Pure: no storage, no clock. Between the previous accepted basis P and this one C a
+symbol may lend only what trades filled. A funding trade is an event: once read it stays.
+A credit is state: a borrower can take and repay it between two reads, and the venue lists
+the closed credit minutes later. So lending must be explained by trades, and a trade with
+no lending to show for it is not an anomaly.
 
-* new lending = the sum over credit keys of ``max(0, C - P)``. A key is one
-  lending (the venue's (symbol, period, opening) when known, else the credit id),
-  so a loan the venue replaces by credits of the same total is not new lending.
-  A decrease (a loan ending or shrinking) is never an anomaly and never offsets
-  an increase.
-* fills = per offer id, what it filled in the interval: its remaining in P (its
-  original amount when it is new) less its remaining in C or at its end. Each
-  fill is own or foreign (an offer is foreign only when nothing ties it to this
-  bot, quarantine members included). A fill whose evidence disagrees with
-  itself (a negative amount, an unknown end or original amount, or the funding
-  trades of the observation) is a *conflict*.
+* lending: per credit key (the venue's (period, opening), else the credit id) the amount in
+  C may not exceed the larger of what P had and what the trades of that key (same period,
+  executed at that opening) filled. The excess is ``unexplained lending``. Keys never
+  offset each other, a decrease (a loan ending or shrinking) is no anomaly, and a loan
+  the venue replaces by credits of the same total keeps its key.
+* fills: per offer id, what it filled in the interval: its remaining in P (its original
+  amount when it is new) less its remaining in C or at its end; an offer known only by
+  its trades filled what they say. Each fill is own or foreign (foreign only when nothing
+  ties the offer to this bot, quarantine members included). A fill whose evidence
+  disagrees with itself (a negative amount, an unknown end or original amount, or the
+  funding trades of the observation) is a *conflict*.
 
-``unexplained = new lending - fills``. A conflict, or ``|unexplained| >
-LEDGER_EPSILON`` in either direction, is ``unexplained_lending`` (lending no fill
-explains, or fills no lending shows). Otherwise it is ``foreign_lending`` when
-foreign offers filled more than the epsilon (an alert, not a halt), else
-``conserved``. No previous row for the symbol is a ``baseline``.
+A conflict, or unexplained lending above LEDGER_EPSILON, is ``unexplained_lending`` (a
+halt). Otherwise it is ``foreign_lending`` when foreign offers filled more than the
+epsilon (an alert, not a halt), else ``conserved``. No previous row for the symbol is a
+``baseline``.
 
-This deliberately replaces the legacy ``LedgerConservation`` offered-drop
-heuristic, which could not tell a cancel from a fill; they are not comparable
-case by case.
+Fills no lending shows are recorded (a negative ``lent_unexplained`` on a conserved row),
+never a halt: ADR 2026-09-28, amendment 2026-12-24. A total that falls is the NAV alert's.
 """
 
 from __future__ import annotations
@@ -59,9 +58,10 @@ class OfferFill:
 
 @dataclass(frozen=True, slots=True)
 class ConservationVerdict:
-    """``lent_unexplained`` is new lending less fills (signed); ``foreign_executed`` is what
-    foreign offers filled; ``fill_conflicts`` counts fills whose evidence disagrees. A
-    baseline records nothing."""
+    """``lent_unexplained``: on ``unexplained_lending`` the lending no trade explains (0 when
+    only a conflict tripped it); otherwise new lending less fills, negative when a fill's
+    lending was not seen. ``foreign_executed`` is what foreign offers filled;
+    ``fill_conflicts`` counts fills whose evidence disagrees. A baseline records nothing."""
 
     conservation: Conservation
     lent_unexplained: Decimal
@@ -95,33 +95,50 @@ def new_lending(previous: Mapping[str, Decimal], current: Mapping[str, Decimal])
     )
 
 
+def unexplained_lending(
+    previous: Mapping[str, Decimal],
+    current: Mapping[str, Decimal],
+    traded: Mapping[str, Decimal],
+) -> Decimal:
+    """Sum over credit keys of what exceeds both the previous amount and the key's trades."""
+    zero = Decimal(0)
+    return sum(
+        (
+            max(zero, amount - max(previous.get(key, zero), traded.get(key, zero)))
+            for key, amount in current.items()
+        ),
+        zero,
+    )
+
+
 def conservation_verdict(
     previous: Mapping[str, Decimal] | None,
     current: Mapping[str, Decimal],
+    traded: Mapping[str, Decimal],
     fills: Sequence[OfferFill],
     *,
     epsilon: Decimal = LEDGER_EPSILON,
 ) -> ConservationVerdict:
-    """The verdict of ``current`` credits and the interval's ``fills`` against ``previous``.
+    """The verdict of ``current`` credits against ``previous``, the trades and the fills.
 
     ``previous`` is the symbol's credit amounts per key in the previous accepted
     basis, None when it had no row for the symbol (new currency, first basis): there
-    is nothing to compare against.
+    is nothing to compare against. ``traded`` is the observation's traded amount per
+    credit key.
     """
     if previous is None:
         return ConservationVerdict("baseline", Decimal(0), Decimal(0), 0)
-    conflicts = sum(1 for fill in fills if fill.conflict or fill.filled < 0)
-    filled = sum((fill.filled for fill in fills if not (fill.conflict or fill.filled < 0)), Decimal(0))
-    foreign = sum(
-        (fill.filled for fill in fills if fill.foreign and not (fill.conflict or fill.filled < 0)),
-        Decimal(0),
-    )
-    unexplained = new_lending(previous, current) - filled
-    if conflicts or abs(unexplained) > epsilon:
-        return ConservationVerdict("unexplained_lending", unexplained, foreign, conflicts)
+    sound = [fill for fill in fills if not (fill.conflict or fill.filled < 0)]
+    conflicts = len(fills) - len(sound)
+    foreign = sum((fill.filled for fill in sound if fill.foreign), Decimal(0))
+    excess = unexplained_lending(previous, current, traded)
+    if conflicts or excess > epsilon:
+        return ConservationVerdict("unexplained_lending", excess, foreign, conflicts)
+    filled = sum((fill.filled for fill in sound), Decimal(0))
+    difference = new_lending(previous, current) - filled
     if foreign > epsilon:
-        return ConservationVerdict("foreign_lending", unexplained, foreign, 0)
-    return ConservationVerdict("conserved", unexplained, foreign, 0)
+        return ConservationVerdict("foreign_lending", difference, foreign, 0)
+    return ConservationVerdict("conserved", difference, foreign, 0)
 
 
 __all__ = [
@@ -134,4 +151,5 @@ __all__ = [
     "SymbolConservation",
     "conservation_verdict",
     "new_lending",
+    "unexplained_lending",
 ]
