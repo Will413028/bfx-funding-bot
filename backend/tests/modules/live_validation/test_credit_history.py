@@ -6,7 +6,7 @@ the trailing position pair are placeholders.
 """
 import json
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -26,6 +26,7 @@ from bfx_funding_bot.external.bitfinex.auth_rest import (
 )
 from bfx_funding_bot.external.bitfinex.errors import BitfinexShapeError
 from bfx_funding_bot.external.bitfinex.nonce import AuthRequestGate
+from bfx_funding_bot.modules.ledger.tables import VenueCreditMirrorRow
 from bfx_funding_bot.modules.live_validation.credit_history import (
     CREDIT_RESYNC_MS,
     CreditHistorySync,
@@ -135,6 +136,7 @@ class _FakeRest:
                  trades: list[FundingTrade], fail: bool = False) -> None:
         self.credits, self.loans, self.trades, self.fail = credits, loans, trades, fail
         self.windows: list[tuple[str, int, int]] = []
+        self.symbols: list[str] = []
 
     async def get_funding_credit_history(self, *, ctx, symbol, start_ms, end_ms, kind):  # type: ignore[no-untyped-def]
         self.windows.append((kind, start_ms, end_ms))
@@ -144,6 +146,7 @@ class _FakeRest:
 
     async def get_funding_trades(self, *, ctx, symbol, start_ms, end_ms):  # type: ignore[no-untyped-def]
         self.windows.append(("trade", start_ms, end_ms))
+        self.symbols.append(symbol)
         return self.trades
 
 
@@ -192,3 +195,19 @@ async def test_sync_waits_for_the_final_payout_before_storing_a_credit(sf) -> No
 @pytest.mark.asyncio
 async def test_sync_failure_is_fail_open(sf) -> None:
     await _sync(_FakeRest([], [], [], fail=True), sf, 1790500000000).tick()
+
+
+@pytest.mark.asyncio
+async def test_sync_covers_a_lent_symbol_that_left_the_cells(sf) -> None:
+    """A currency removed from the cells while a credit of it is still lent: its end must reach
+    the history, or it is never shown closed and accrues in attribution for good."""
+    async with sf() as session:
+        session.add_all(VenueCreditMirrorRow(
+            exchange_account_id=account, venue_credit_id="1", source_kind="credit", symbol=symbol,
+            amount=Decimal("150"), status="active", last_accepted_observation_id=uuid4(),
+            present_in_latest_accepted_snapshot=False,
+        ) for account, symbol in ((ACCOUNT, "fUSD"), (uuid4(), "fEUR")))
+        await session.commit()
+    rest = _FakeRest([], [], [])
+    await _sync(rest, sf, 1790500000000).tick()
+    assert rest.symbols == ["fUSD", "fUST"]  # not another account's fEUR

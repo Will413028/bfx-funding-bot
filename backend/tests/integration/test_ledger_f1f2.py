@@ -36,7 +36,7 @@ from sqlalchemy import func, select, text
 from bfx_funding_bot.external.bitfinex.auth_rest import BitfinexAuthREST
 from bfx_funding_bot.modules.execution.protocols import AccountContext, Credentials
 from bfx_funding_bot.modules.execution.venue_observation import BitfinexVenueObservation
-from bfx_funding_bot.modules.ledger import CreditHistory, OfferHistory, SymbolConservation
+from bfx_funding_bot.modules.ledger import OfferHistory, SymbolConservation
 from bfx_funding_bot.modules.ledger._internal.observation import digest
 from bfx_funding_bot.modules.ledger.tables import (
     LedgerObservationOfferHistoryRow,
@@ -69,20 +69,16 @@ def _with_raw(raw: Any) -> Any:
     offer = replace(_offer("o1", "100", "40"), raw=raw)
     ended = replace(_offer("o2", "10", "0"), raw=raw)
     credit = replace(_credit("c1", "60", opening=101_100), raw=raw)
-    closed = replace(_credit("c2", "5", opening=101_100), raw=raw)
-    return replace(
-        _observation("900", offers=(offer,), credits=(credit,),
-                     history=(OfferHistory(ended, "executed", 101_500),)),
-        credit_history=(CreditHistory(closed, "closed", 101_600),),
-    )
+    return _observation("900", offers=(offer,), credits=(credit,),
+                        history=(OfferHistory(ended, "executed", 101_500),))
 
 
 @pytest.mark.asyncio
-async def test_json_raw_is_stored_and_read_back_exactly_in_all_four_tables(book) -> None:  # noqa: F811
+async def test_json_raw_is_stored_and_read_back_exactly_in_every_table(book) -> None:  # noqa: F811
     assert await book.accept(_with_raw(JSON_RAW)) == "accepted"
     async with book.factory() as session:
         for table in ("ledger_observation_offer", "ledger_observation_credit",
-                      "ledger_observation_offer_history", "ledger_observation_credit_history"):
+                      "ledger_observation_offer_history"):
             raws = (await session.execute(text(f"SELECT raw FROM {table}"))).scalars().all()
             assert raws == [JSON_RAW], table
 
@@ -104,8 +100,6 @@ def test_validate_refuses_raw_that_is_not_json_and_never_converts_a_decimal(
         _observation("1", offers=(replace(_offer("o", "1"), raw=bad),)),
         _observation("1", credits=(replace(_credit("c", "1", opening=1), raw=bad),)),
         _observation("1", history=(OfferHistory(replace(_offer("o", "1"), raw=bad), "executed", 1),)),
-        replace(_observation("1"), credit_history=(
-            CreditHistory(replace(_credit("c", "1", opening=1), raw=bad), "closed", 1),)),
     ):
         with pytest.raises(ValueError, match=r"raw venue evidence|non-finite"):
             _validate(observation)

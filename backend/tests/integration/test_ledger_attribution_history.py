@@ -105,7 +105,7 @@ def test_the_weekly_job_role_reads_the_ledger_columns_the_port_selects(ledger_db
         "transport_outcome_journal": ("attempt_id", "kind", "venue_offer_id"),
         "venue_credit_mirror": ("exchange_account_id",
                                 "venue_credit_id", "source_kind", "symbol", "amount", "rate",
-                                "period_days", "mts_created", "mts_opening", "terminal_kind",
+                                "period_days", "mts_created", "mts_opening",
                                 "present_in_latest_accepted_snapshot"),
     }
     with ledger_db.connect() as conn:

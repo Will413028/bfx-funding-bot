@@ -29,7 +29,6 @@ from bfx_funding_bot.modules.ledger import (
     Attempt,
     Coverage,
     Credit,
-    CreditHistory,
     Observation,
     Offer,
     OfferHistory,
@@ -38,7 +37,6 @@ from bfx_funding_bot.modules.ledger import (
 )
 from bfx_funding_bot.modules.ledger._internal.journal import record_attempt
 from bfx_funding_bot.modules.ledger.tables import (
-    LedgerObservationCreditHistoryRow,
     LedgerObservationCreditRow,
     LedgerObservationOfferHistoryRow,
     LedgerObservationOfferRow,
@@ -69,18 +67,9 @@ def _engine(sync_engine):
 
 def _coverage(*, complete: bool = True) -> Coverage:
     return Coverage(
-        complete,
-        complete,
-        complete,
-        complete,
-        complete,
-        complete,
-        1,
-        1,
-        1,
-        1,
-        1,
-        1,
+        wallets_complete=complete, offers_complete=complete, credits_complete=complete,
+        loans_complete=complete, offer_history_complete=complete,
+        wallet_pages=1, offer_pages=1, credit_pages=1, loan_pages=1, offer_history_pages=1,
         trades_complete=complete,
     )
 
@@ -127,7 +116,6 @@ def _observation(
     credits: tuple[Credit, ...] = (),
     coverage: Coverage | None = None,
     offer_history: tuple[OfferHistory, ...] = (),
-    credit_history: tuple[CreditHistory, ...] = (),
     finished: int = 2,
 ) -> Observation:
     return Observation(
@@ -137,7 +125,6 @@ def _observation(
         coverage or _coverage(),
         finished,
         offer_history,
-        credit_history,
     )
 
 
@@ -154,7 +141,7 @@ async def _accept(factory, first: Observation, confirmation: Observation | None 
             SCOPE,
             handle,
             first,
-            confirmation or replace(first, finished_at_ms=4, offer_history=(), credit_history=()),
+            confirmation or replace(first, finished_at_ms=4, offer_history=()),
             3,
         )
 
@@ -181,7 +168,7 @@ async def test_equal_unordered_and_conflicting_duplicates(observation_factory) -
         offers=tuple(reversed(first.offers)),
         credits=tuple(reversed(first.credits)),
         coverage=replace(
-            first.coverage, offer_history_complete=False, credit_history_complete=False
+            first.coverage, offer_history_complete=False
         ),
         finished_at_ms=4,
     )
@@ -302,25 +289,21 @@ async def test_absence_and_same_identity_terminal(observation_factory) -> None:
         credit = await session.scalar(select(VenueCreditMirrorRow))
         assert offer is not None and not offer.present_in_latest_accepted_snapshot
         assert credit is not None and not credit.present_in_latest_accepted_snapshot
-        assert offer.terminal_evidence_id is None and credit.terminal_evidence_id is None
+        assert offer.terminal_evidence_id is None
         assert offer.amount_remaining == Decimal("1") and credit.amount == Decimal("1")
-    # Reappear, then vanish with wrong identities first. Neither can terminalize.
+    # Reappear, then vanish with a wrong offer identity first: it cannot terminalize.
     await _accept(observation_factory, _observation(offers=(_offer(),), credits=(_credit(),)))
     await _accept(
         observation_factory,
         _observation(
             offer_history=(OfferHistory(_offer("wrong"), "canceled", 5),),
-            credit_history=(CreditHistory(_credit("loan"), "closed", 5),),
         ),
     )
     async with observation_factory.begin() as session:
         offer = await session.scalar(select(VenueOfferMirrorRow))
-        credit = await session.scalar(select(VenueCreditMirrorRow))
         assert offer is not None and offer.terminal_evidence_id is None
-        assert credit is not None and credit.terminal_evidence_id is None
     terminal = _observation(
         offer_history=(OfferHistory(_offer(), "canceled", 6),),
-        credit_history=(CreditHistory(_credit(), "closed", 6),),
     )
     await _accept(observation_factory, terminal)
     async with observation_factory.begin() as session:
@@ -328,16 +311,8 @@ async def test_absence_and_same_identity_terminal(observation_factory) -> None:
             await session.scalar(select(func.count()).select_from(LedgerObservationOfferHistoryRow))
             == 2
         )
-        assert (
-            await session.scalar(
-                select(func.count()).select_from(LedgerObservationCreditHistoryRow)
-            )
-            == 2
-        )
         offer = await session.scalar(select(VenueOfferMirrorRow))
-        credit = await session.scalar(select(VenueCreditMirrorRow))
         assert offer is not None and offer.terminal_kind == "canceled"
-        assert credit is not None and credit.terminal_kind == "closed"
 
 
 @pytest.mark.asyncio
@@ -350,10 +325,6 @@ async def test_terminal_reappearance(observation_factory) -> None:
         observation_factory,
         _observation(
             offer_history=(OfferHistory(_offer(), "canceled", 5),),
-            credit_history=(
-                CreditHistory(_credit(), "closed", 5),
-                CreditHistory(_credit("loan", "l1"), "closed", 5),
-            ),
         ),
     )
     result = await _accept(
@@ -362,20 +333,21 @@ async def test_terminal_reappearance(observation_factory) -> None:
     )
     assert result.decision == "accepted"
     async with observation_factory.begin() as session:
-        assert await session.scalar(select(func.count()).select_from(QuarantineMemberRow)) == 3
-        # Same symbol: the three identities join one unresolved quarantine.
+        assert await session.scalar(select(func.count()).select_from(QuarantineMemberRow)) == 1
+        # Only an offer has terminal evidence to contradict: a credit or loan that is listed
+        # again is simply present again.
         assert await session.scalar(select(func.count()).select_from(QuarantineOpeningRow)) == 1
         for row in (await session.scalars(select(VenueOfferMirrorRow))).all():
             assert not row.present_in_latest_accepted_snapshot
-        for row in (await session.scalars(select(VenueCreditMirrorRow))).all():
-            assert not row.present_in_latest_accepted_snapshot
+        credits = (await session.scalars(select(VenueCreditMirrorRow))).all()
+        assert len(credits) == 2 and all(c.present_in_latest_accepted_snapshot for c in credits)
     # Still reappearing on the next acceptance: no new quarantine or member.
     await _accept(
         observation_factory,
         _observation(offers=(_offer(),), credits=(_credit(), _credit("loan", "l1"))),
     )
     async with observation_factory.begin() as session:
-        assert await session.scalar(select(func.count()).select_from(QuarantineMemberRow)) == 3
+        assert await session.scalar(select(func.count()).select_from(QuarantineMemberRow)) == 1
         assert await session.scalar(select(func.count()).select_from(QuarantineOpeningRow)) == 1
 
 

@@ -19,7 +19,6 @@ from bfx_funding_bot.external.bitfinex.submit_outcomes import (
 )
 from bfx_funding_bot.modules.execution.venue_observation import (
     normalize_credit,
-    normalize_credit_history,
     normalize_offer,
     normalize_offer_history,
     normalize_trade,
@@ -73,18 +72,13 @@ async def test_history_streams_round_trip_through_the_real_pager_and_normalizers
     args = {"ctx": CTX, "symbol": "fUST", "start_ms": T0 - HOUR, "end_ms": T0 + 4 * DAY}
 
     offers = await w.rest.fetch_offer_history_observations(**args)
-    credits = await w.rest.fetch_credit_history_observations(**args)
-    loans = await w.rest.fetch_loan_history_observations(**args)
     trades = await w.rest.fetch_trade_observations(**args)
-    assert all(h.complete for h in (offers, credits, loans, trades))
+    assert all(h.complete for h in (offers, trades))
 
     by_id = {r.venue_offer_id: normalize_offer_history(r) for r in offers.rows}
     assert by_id[str(oid)].terminal_kind == "executed"
     assert by_id[str(other)].terminal_kind == "canceled"
     assert by_id[str(oid)].occurred_at_ms == T0 + HOUR  # MTS_UPDATE
-    assert credits.rows == ()
-    (loan,) = [normalize_credit_history(r) for r in loans.rows]
-    assert loan.credit.mts_opening == T0 + HOUR and loan.occurred_at_ms == T0 + HOUR + 2 * DAY
     (tr,) = [normalize_trade(r) for r in trades.rows]
     assert (tr.venue_offer_id, tr.amount, tr.mts_create) == (str(oid), D("150"), T0 + HOUR)
 

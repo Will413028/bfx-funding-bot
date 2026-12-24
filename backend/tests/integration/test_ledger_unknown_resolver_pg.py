@@ -109,8 +109,8 @@ class FakeVenue:
         coverage = Coverage(
             wallets_complete=True, offers_complete=True, credits_complete=True,
             loans_complete=True, offer_history_complete=self.history_complete,
-            credit_history_complete=True, wallet_pages=1, offer_pages=1, credit_pages=1,
-            loan_pages=1, offer_history_pages=1, credit_history_pages=1,
+            wallet_pages=1, offer_pages=1, credit_pages=1,
+            loan_pages=1, offer_history_pages=1,
             history_requested_start_ms=start, history_requested_end_ms=end,
             history_oldest_mts_created=min(created) if created else None,
             history_newest_mts_created=max(created) if created else None,

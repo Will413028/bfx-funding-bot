@@ -20,7 +20,7 @@ lock until commit, and the tables are append-only by trigger). W is taken from t
 copy -- its newest committed state -- and production is read at that W:
 
 * ledger_observation_query: ``query_revision`` (max + 1 under the lock) <= the restored max.
-* ledger_observation, its six child tables, accepted_capital_basis and its six child tables,
+* ledger_observation, its five child tables, accepted_capital_basis and its six child tables,
   quarantine_member: rows written in the transaction that accepts one observation, bounded by
   that observation's ``query_revision`` <= the restored max over observations. Commit order
   equals query order for accepted observations (trigger: only the scope's latest query can be
@@ -114,7 +114,6 @@ RULES: dict[str, Rule] = {
     "ledger_observation_offer": _OBSERVED,
     "ledger_observation_credit": _OBSERVED,
     "ledger_observation_offer_history": _OBSERVED,
-    "ledger_observation_credit_history": _OBSERVED,
     "ledger_observation_trade": _OBSERVED,
     "submission_attempt_journal": Rule(
         _SCOPE.format(a="t"), "t.attempt_seq <= b.a_max", "attempt_seq"),

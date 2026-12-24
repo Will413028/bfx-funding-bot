@@ -30,7 +30,6 @@ def evidence_session():
         credits_complete=True,
         loans_complete=True,
         offer_history_complete=True,
-        credit_history_complete=True,
         trades_complete=True,
     )
     opening = SimpleNamespace(
@@ -100,7 +99,6 @@ async def test_ledger_requires_offer_history_complete(require_history):
         "offers_complete",
         "credits_complete",
         "loans_complete",
-        "credit_history_complete",
         "trades_complete",
     ],
 )

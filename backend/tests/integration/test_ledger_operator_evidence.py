@@ -53,7 +53,7 @@ async def _observation(
     )
     if not history:
         changed = statement.replace(
-            "      true, true, true, true,\n", "      true, true, false, true,\n"
+            "      true, true, true,\n", "      true, true, false,\n"
         )
         assert changed != statement
         statement = changed

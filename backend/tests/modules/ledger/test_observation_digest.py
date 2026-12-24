@@ -10,7 +10,11 @@ from bfx_funding_bot.modules.ledger._internal.observation import _validate, dige
 
 
 def _coverage() -> Coverage:
-    return Coverage(True, True, True, True, True, True, 1, 1, 1, 1, 0, 0)
+    return Coverage(
+        wallets_complete=True, offers_complete=True, credits_complete=True,
+        loans_complete=True, offer_history_complete=True,
+        wallet_pages=1, offer_pages=1, credit_pages=1, loan_pages=1, offer_history_pages=0,
+    )
 
 
 def _offer(venue_id: str = "o1") -> Offer:

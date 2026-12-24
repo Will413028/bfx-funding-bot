@@ -413,17 +413,15 @@ async def test_two_attempts_of_one_offer_agree_on_a_cell_or_conflict(sf):
         OfferCellConflict(str(OFFER), (), ("fUST_a30", "fUST_p2")),)
 
 
-def _mirror(credit_id: str, *, terminal: bool = False, present: bool = True, kind: str = "credit",
+def _mirror(credit_id: str, *, present: bool = True, kind: str = "credit",
             created: int = CREATED, opening: int = CREATED,
             updated: int = CREATED) -> VenueCreditMirrorRow:
     return VenueCreditMirrorRow(
         exchange_account_id=_UUID, venue_credit_id=credit_id,
         source_kind=kind, symbol="fUST", amount=AMOUNT, rate=RATE, period_days=2,
-        status="closed" if terminal else "active", mts_created=created, mts_updated=updated,
+        status="active", mts_created=created, mts_updated=updated,
         mts_opening=opening, last_accepted_observation_id=_u(7),
-        present_in_latest_accepted_snapshot=present and not terminal,
-        terminal_kind="closed" if terminal else None,
-        terminal_evidence_id=_u(8) if terminal else None,
+        present_in_latest_accepted_snapshot=present,
     )
 
 
@@ -465,17 +463,7 @@ async def test_an_incomplete_mirror_row_is_not_a_credit(sf):
     assert set(result.cells.cell_by_credit) == {"1"}
 
 
-async def test_terminal_mirror_credit_not_yet_in_history_counts_to_its_end(sf):
-    async with sf() as s:
-        s.add_all([_history_anchor(), _trade(), *_attempt(str(OFFER), "fUST_p2"),
-                   _mirror("502", terminal=True, updated=REPAID)])
-        await s.commit()
-    result = await _computed(sf)
-    row = next(r for r in result.rows if r.cell == "fUST_p2" and r.week_start_ms == _MON)
-    assert row.gross_interest_usdt == GROSS_842S  # held CREATED..REPAID, ended not open
-
-
-async def test_mirror_credit_gone_from_the_snapshot_without_terminal_evidence_stays_open(sf):
+async def test_mirror_credit_gone_from_the_snapshot_stays_open_until_the_history_has_it(sf):
     async with sf() as s:
         s.add_all([_history_anchor(), _mirror("503", present=False)])
         await s.commit()
