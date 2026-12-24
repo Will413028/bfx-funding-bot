@@ -60,7 +60,7 @@
   - 範圍：正式資料庫這時仍是 18。
     - 映像檔：`deploy/vm/postgres/Dockerfile` 由 build 參數 `PG_MAJOR` 選 18 或 19，各自釘 digest；pgBackRest 2.60.1；映像檔自己帶 `PGBACKREST_PG1_PATH`，所以 `pgbackrest.conf` 只要一份。tag 是 `bfx-postgres:18` 與 `bfx-postgres:19`；舊的 `bfx-postgres:local` 保留到步驟 6，退回舊 release 時要用。
     - compose：`docker-compose.bot.yml` 用 `BFX_PG_MAJOR` 選映像檔、`BFX_PG_VOLUME` 選 volume（external，名稱錯就報錯）。**兩個變數都沒有預設值，沒設就報錯**，值存在 VM checkout 的 `.env`（compose 自動讀，不進版控）；否則切換後漏設一次就會啟動停在切換當下的 18 資料，bot 會接著寫進去。
-    - 還原工具：`restore_drill.py` 直接用正式容器當下的映像檔還原，大版本與 label 自然一致，不必另外指定；`evidence.py` 接受兩個釘死的 base digest。
+    - 還原工具：`restore_drill.py` 直接用正式容器當下的映像檔還原，大版本與 label 自然一致；還原 18 時期的備份時用 `--postgres-image` 明確指定 18；`evidence.py` 接受兩個釘死的 base digest。
     - 轉換與比對：`deploy/vm/postgres/upgrade.sh`、`compare_clusters.py`。
     - 測試：`backend/tests/pg_local.py`、`backend/tests/test_pg_local.py`、`backend/tests/conftest.py`、`test_offsite_dr_*.py`、`test_dr_restore_entrypoint.py`；CI 的整合測試兩個版本都跑，`.github/actions/postgres-18` 改名為 `postgres` 並接受版本參數。
     - 文件：`AGENTS.md`、`README.md`、`backend/ARCHITECTURE.md`、`docs/runbooks/offsite-dr.md`、`docs/runbooks/deploy.md`（含「套用資料服務的 compose 變更」的指令）。
@@ -79,7 +79,7 @@
 - [ ] **5. 正式切換**（被擋於：4，以及 Will 當天核准）
   - 範圍，依序；bot 與 webapi 全程用原本的 release，不合併、不部署：
     1. 確認當天備份成功；停 `bfx-deploy.timer` 與所有備份、報告、狀態 timer；確認沒有正在跑的部署。
-    2. 停 bot 與 webapi；確認 `pg_stat_activity` 沒有其他連線；跑一份 18 的完整備份。
+    2. 停 bot 與 webapi；確認 `pg_stat_activity` 沒有其他連線；跑一份 18 的差異備份（完整備份在停機前先跑好，縮短停機）。
     3. 停 18；資料目錄與 `bfx-postgres:18` 都保留不動。
     4. 照 runbook 轉成 19，只開本機連線，跑 `ANALYZE` 與 `compare_clusters.py`。
     5. 把 VM checkout 的 `.env` 改成 `BFX_PG_MAJOR=19` 與 19 的 volume，在新的 shell 跑 dry-run 確認選到 19，用同一個 commit 的 compose：先離線跑 `stanza-upgrade`，再啟動 19，跑 `check` 與一份完整備份。
@@ -91,7 +91,7 @@
   - 停止條件：比對有任何差異、備份失敗，或停機超過演練時間的 2 倍，就在放行點之前退回。
   - 需要人做的事：Will 核准日期與切換。
 - [ ] **6. 收尾**（被擋於：5）
-  - 範圍：CI、測試與 compose 改為只剩 19，移除 `BFX_PG_MAJOR` 的 18 選項（還原 18 時期備份的能力留到舊資料刪除為止）；獨立設計審查；確認 `compare_clusters.py` 的測試在 CI；延後項搬回主清單；寫 ADR。
+  - 範圍：CI、測試與 compose 改為只剩 19，移除 `BFX_PG_MAJOR` 的 18 選項（還原 18 時期備份的能力留到舊資料刪除為止）；獨立設計審查；刪除只為這次切換寫的 `upgrade.sh`、`compare_clusters.py` 與其測試（留在 git 歷史）；延後項搬回主清單；寫 ADR。
   - 驗收：步驟 3 的消費端搜尋只剩還原舊備份需要的 18；完成定義逐項附輸出。
 
 ## 決定
@@ -111,8 +111,8 @@
 | 步驟 | 狀態 | 已跑的驗收 | 未跑的驗收與原因 | commit |
 |---|---|---|---|---|
 | 1 pgBackRest 2.60.1 | 併入 3 | 18 上還原 2.59.1 的正式備份成功（200 秒） | | |
-| 2 副本實測轉換 | 未開始 | | | |
-| 3 工具與 CI 支援兩版 | 未開始 | | | |
+| 2 副本實測轉換 | 完成 | 2026-12-25，正式備份還原的副本：轉換 4 分 11 秒，86 張表、schema 6,069 行、差異 0；改一列、刪觸發器、收回 GRANT、CONNECT 還給 `PUBLIC` 各自 exit 1；19 的備份還原後比對差異 0；正式庫最花時間的 400 條語句有 316 條（占 85% 時間）能比計畫，實跑較重的幾類，最慢 1.27 倍（K 線全序列查詢）。比對只把 5 條 CHECK 的純 AND 括號視為相同（還原會攤平） | 其餘 84 條語句參數型別推不出來，沒有比 | |
+| 3 工具與 CI 支援兩版 | 程式完成待驗收 | | 上線後才能跑：正式備份的還原演練 | PR #502 |
 | 4 演練 | 未開始 | | | |
 | 5 正式切換 | 未開始 | | | |
 | 6 收尾 | 未開始 | | | |

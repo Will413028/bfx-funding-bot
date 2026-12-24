@@ -582,7 +582,9 @@ PR-D; the operator may delete them.
 bfx-deploy creates those checkouts (git worktrees of the mirror, owned by
 `ubuntu`) and points `current` at each release it deploys, so a DR change is
 tested with its own scripts before it ships and runs on schedule after it
-deploys. To re-run the test by hand, for example after changing the secrets:
+deploys. The image is the exception: the test restores on the image of the running
+production container, so a change under `deploy/vm/postgres/` is tested once postgres
+has been restarted on it (`deploy.md`, 套用資料服務的 compose 變更). To re-run the test by hand, for example after changing the secrets:
 
 ```bash
 sudo systemctl start --no-block bfx-restore-test@current.service

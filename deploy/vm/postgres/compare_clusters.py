@@ -8,6 +8,7 @@ halves of each row's text, per table. Exit 1 lists every difference.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from typing import Any
 DATABASE = "bfx"
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_./-]+")
 _TOKEN = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"|[()]|[^\s()'\"]+")
+_PASSWORD = re.compile(r"PASSWORD '([^']*)'")
 _VERSION_LINE = re.compile(r"-- Dumped (from|by) ")
 # Both settings shape the text of a row.
 _SESSION = "SET extra_float_digits = 1; SET timezone = 'UTC';"
@@ -78,6 +80,12 @@ def without_versions(dump: str) -> list[str]:
             if line.strip() and not _VERSION_LINE.match(line)]
 
 
+def masked_passwords(line: str) -> str:
+    """The verifier as a short digest: a changed one still differs, and is never printed."""
+    return _PASSWORD.sub(
+        lambda found: f"PASSWORD <{hashlib.sha256(found[1].encode()).hexdigest()[:12]}>", line)
+
+
 def differences(old: Mapping[str, list[str]], new: Mapping[str, list[str]]) -> list[str]:
     """Lines of each section that only one side has; an order change is a difference too."""
     found = []
@@ -109,12 +117,14 @@ class Cluster:
     def read(self) -> dict[str, list[str]]:
         tables = self._query(_TABLES)
         return {
-            "roles": without_versions(self._run("pg_dumpall", "--globals-only", "--restrict-key=bfx")),
+            "roles": [masked_passwords(line) for line in without_versions(
+                self._run("pg_dumpall", "--globals-only", "--restrict-key=bfx"))],
             "schema": without_versions(self._run(
                 "pg_dump", "-d", DATABASE, "--schema-only", "--create", "--no-statistics",
                 "--restrict-key=bfx")),
             "sequences": self._query(_SEQUENCES),
-            "rows": self._query(table_digest_sql(tables)),
+            # A parallel append returns the tables in the order its workers finish.
+            "rows": sorted(self._query(table_digest_sql(tables))),
         }
 
 

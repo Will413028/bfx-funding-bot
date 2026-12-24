@@ -50,3 +50,21 @@ def test_differences_name_the_section_and_side() -> None:
 def test_only_the_dump_version_lines_are_dropped() -> None:
     dump = "-- Dumped from database version 18.6\n-- Dumped by pg_dump version 19.0\n\nSET a = 1;\n"
     assert compare.without_versions(dump) == ["SET a = 1;"]
+
+
+def test_a_changed_password_differs_without_being_printed() -> None:
+    old, new = (compare.masked_passwords(f"ALTER ROLE r WITH LOGIN PASSWORD 'SCRAM-SHA-256${salt}';")
+                for salt in ("aaa", "bbb"))
+    assert old != new
+    assert "SCRAM" not in old + new
+    assert old == compare.masked_passwords("ALTER ROLE r WITH LOGIN PASSWORD 'SCRAM-SHA-256$aaa';")
+
+
+def test_the_order_tables_come_back_in_is_not_a_difference(monkeypatch: pytest.MonkeyPatch) -> None:
+    def read(rows: str) -> dict[str, list[str]]:
+        cluster = compare.Cluster("c", "/s")
+        monkeypatch.setattr(cluster, "_run", lambda program, *_a, stdin="", **_k: rows if "md5" in stdin else "public.a\n")
+        return cluster.read()
+
+    assert compare.differences(read("a|1|2|3\nb|4|5|6\n"), read("b|4|5|6\na|1|2|3\n")) == []
+    assert compare.differences(read("a|1|2|3\n"), read("a|1|2|4\n")) != []

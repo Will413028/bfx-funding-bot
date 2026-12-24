@@ -8,6 +8,7 @@ check themselves are in test_offsite_dr_ledger.py.
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import importlib.util
 import json
@@ -1579,3 +1580,16 @@ def test_the_restore_runs_on_the_image_of_the_production_container(tmp_path: Pat
     compose = yaml.safe_load((ROOT / "docker-compose.dr.yml").read_text())
     assert compose["services"]["restore-db"]["image"] == "${DR_DB_IMAGE}"
     assert compose["services"]["restore-db"]["pull_policy"] == "never"
+
+
+def test_a_backup_of_the_retired_major_names_its_own_image(tmp_path: Path) -> None:
+    class Images(_FakeRunner):
+        def __call__(self, command, *, timeout=None, input_text=None, env=None):
+            result = super().__call__(command, timeout=timeout, input_text=input_text, env=env)
+            if command == ("docker", "image", "inspect", "--format={{.Id}}", "bfx-postgres:18"):
+                return subprocess.CompletedProcess(command, 0, f"sha256:{'8' * 64}\n", "")
+            return result
+
+    fake = Images(verifier=subprocess.CompletedProcess(("fake",), 0, _boot_report(), ""))
+    _drill(tmp_path, fake).run(dataclasses.replace(_request(tmp_path), postgres_image="bfx-postgres:18"))
+    assert f"DR_DB_IMAGE=sha256:{'8' * 64}\n" in fake.env_text
