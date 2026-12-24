@@ -15,7 +15,7 @@ continues the history through the injected archive (``ExecutionHistory``), so on
 both.
 
 Fills and credit ends are not journal facts; above the watermark they come from the venue's own
-terminal history as the ledger's observations stored it, under the archive's names:
+history, under the archive's names:
 
 * an offer history row with ``terminal_kind='executed'`` is ``ORDER_FILL`` (symbol, the offer's
   ``amount_original``, its rate -- NULL for an FRR offer -- and ``venue_offer_id``), only for
@@ -23,19 +23,16 @@ terminal history as the ledger's observations stored it, under the archive's nam
   is named for the scope by a transport outcome or a resolution (seeded attempts included, so
   an offer placed before the switch and filled after it counts); a manual, foreign or
   auto-renewed offer is not shown;
-* a credit history row with ``terminal_kind='closed'`` and ``source_kind='credit'`` is
-  ``CREDIT_CLOSED`` (symbol, amount, rate; no offer id, as in the archive, whose credit ends
-  came from ``fcc`` credits only -- a closed loan is not shown).
+* a closed credit is ``CREDIT_CLOSED`` (symbol, amount, rate; no offer id, as in the archive,
+  whose credit ends came from ``fcc`` credits only -- a closed loan is not shown). The rows come
+  from the injected ``CreditEnds``: the venue's credit history as the hourly sync stores it, so an
+  end shows up to about an hour after it happened, timed by its last payout.
 
-Both are timed by the venue (``occurred_at_ms`` = ``mts_update``). Observations overlap, and a
-fenced (non-accepted) one is stored too, so every observation of the scope is read and each venue
-key -- ``venue_offer_id`` for a fill, ``(source_kind, venue_credit_id)`` for a credit end -- is
-shown once, with its earliest observation's values. Rows timed before the watermark are not
-shown (dropped before the dedupe, which is the same as after it while every observation reports
-one end at the same venue time). The archive's fills and credit ends stop where the legacy bot
-stopped, so ends between that stop and the watermark are shown by neither side, by design: the
-switch is one-time, and in production's (2026-10-05) that gap (~72 s) held no executed offer and
-no closed credit in the ledger's observations.
+Fills are timed by the venue (``occurred_at_ms`` = ``mts_update``). Observations overlap, and a
+fenced (non-accepted) one is stored too, so every observation of the scope is read and each
+``venue_offer_id`` is shown once, with its earliest observation's values. Rows timed before the
+watermark are not shown. The archive's fills and credit ends stop where the legacy bot stopped;
+the ~72 s between that stop and the watermark held neither.
 
 Cursor ranks break ties within one millisecond: 0 attempt, 1 outcome, 2 resolution, 3 fill,
 4 credit end. A fill's id is its ``venue_offer_id``, a credit end's ``source_kind:venue_credit_id``
@@ -49,10 +46,23 @@ from __future__ import annotations
 
 import base64
 import binascii
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Integer, Text, case, cast, func, literal, null, select, tuple_, union_all
+from sqlalchemy import (
+    Integer,
+    Select,
+    Text,
+    case,
+    cast,
+    func,
+    literal,
+    null,
+    select,
+    tuple_,
+    union_all,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bfx_funding_bot.modules.ledger import (
@@ -65,7 +75,6 @@ from bfx_funding_bot.modules.ledger import (
 from bfx_funding_bot.modules.ledger.tables import (
     CapitalAuthorityEpochRow,
     ExecutionResolutionJournalRow,
-    LedgerObservationCreditHistoryRow,
     LedgerObservationOfferHistoryRow,
     LedgerObservationRow,
     QuarantineOpeningRow,
@@ -80,7 +89,6 @@ _R = ExecutionResolutionJournalRow
 _Q = QuarantineOpeningRow
 _OBS = LedgerObservationRow
 _OH = LedgerObservationOfferHistoryRow
-_CH = LedgerObservationCreditHistoryRow
 # Tie-break rank within one millisecond; a cursor names one, so a rank never changes meaning.
 _RANKS = ("0", "1", "2", "3", "4")
 
@@ -111,9 +119,15 @@ def _text(value: str) -> Any:
     return literal(value, Text)
 
 
+type CreditEnds = Callable[[Scope, int], Select[Any]]
+"""The scope's closed credits (not loans) that ended at or after a time, as a statement with
+``ended_at_ms``, ``credit_id`` (text), ``symbol``, ``amount`` and ``rate``, one row per credit."""
+
+
 class LedgerExecutionHistory:
-    def __init__(self, archive: ExecutionHistory) -> None:
+    def __init__(self, archive: ExecutionHistory, credit_ends: CreditEnds) -> None:
         self._archive = archive
+        self._credit_ends = credit_ends
 
     async def list_executions(
         self,
@@ -243,7 +257,7 @@ class LedgerExecutionHistory:
             )
         )
         history = union_all(
-            attempts, outcomes, resolutions, _fills(scope, since), _credit_ends(scope, since)
+            attempts, outcomes, resolutions, _fills(scope, since), _closed(self._credit_ends(scope, since))
         ).subquery()
         stmt = select(history)
         if event_type is not None:
@@ -309,34 +323,16 @@ def _fills(scope: Scope, since: int) -> Any:
     )
 
 
-def _credit_ends(scope: Scope, since: int) -> Any:
-    """One ``CREDIT_CLOSED`` per closed venue credit (not loan), its earliest observation's values."""
-    first = (
-        select(
-            _CH.occurred_at_ms, _CH.source_kind, _CH.venue_credit_id, _CH.symbol, _CH.amount,
-            _CH.rate,
-        )
-        .join(_OBS, _OBS.id == _CH.observation_id)
-        .where(
-            *_observed(scope),
-            _CH.terminal_kind == "closed",
-            _CH.source_kind == "credit",
-            _CH.occurred_at_ms >= since,
-        )
-        .distinct(_CH.source_kind, _CH.venue_credit_id)
-        .order_by(
-            _CH.source_kind, _CH.venue_credit_id, _OBS.query_finished_at_ms, _OBS.id,
-            _CH.occurred_at_ms,
-        )
-        .subquery()
-    )
+def _closed(ends: Any) -> Any:
+    """One ``CREDIT_CLOSED`` per row of ``CreditEnds``."""
+    row = ends.subquery()
     return select(
-        first.c.occurred_at_ms,
+        row.c.ended_at_ms,
         literal(4, Integer),
-        first.c.source_kind + _text(":") + first.c.venue_credit_id,
+        _text("credit:") + row.c.credit_id,
         _text("CREDIT_CLOSED"),
-        first.c.symbol,
+        row.c.symbol,
         cast(null(), Text),
-        first.c.amount,
-        first.c.rate,
+        row.c.amount,
+        row.c.rate,
     )

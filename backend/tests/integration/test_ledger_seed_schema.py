@@ -32,12 +32,12 @@ from .test_ledger_schema_roles import (
     _B,
     _D2,
     _H,
-    _HC,
     _O,
     _P,
     _Q,
     _basis_sql,
     _build,
+    _has_credit_history,
     _has_realm_column,
     _member_sql,
     _observation_sql,
@@ -97,9 +97,10 @@ def _seed_observation_sql(
     origin: str = "legacy_seed",
     overrides: dict[str, str] | None = None,
     realm: bool = False,
+    credit_history: bool = False,
 ) -> str:
     """A seed header; ``overrides`` replaces or adds single columns (SQL literals). ``realm``:
-    the database is older than 545b2877e9bd and still requires the realm column."""
+    the database is older than 545b2877e9bd and still requires the realm column; ``credit_history``: older than a7d3f1c94e28."""
 
     def flag(value: bool) -> str:
         return str(value).lower()
@@ -119,7 +120,7 @@ def _seed_observation_sql(
         "credits_complete": "true",
         "loans_complete": "true",
         "offer_history_complete": flag(history),
-        "credit_history_complete": flag(history),
+        **({"credit_history_complete": flag(history)} if credit_history else {}),
         "trades_complete": flag(trades),
         "offer_history_pages": pages,
         "first_digest": "'digest'",
@@ -144,7 +145,8 @@ def _owner_seed_observation(conn, revision: int = 2) -> str:
     """The owner writes a seed observation on a fresh newest query."""
     observation_id = str(uuid4())
     conn.exec_driver_sql(_seed_observation_sql(
-        observation_id, _new_query(conn, revision), realm=_has_realm_column(conn)))
+        observation_id, _new_query(conn, revision), realm=_has_realm_column(conn),
+        credit_history=_has_credit_history(conn)))
     return observation_id
 
 
@@ -261,7 +263,6 @@ _SEED_CLAUSE_CASES = {
     "not_accepted": {"accepted": False},
     "wallets": {"wallets": True},
     "offer_history_flag": {"overrides": {"offer_history_complete": "true"}},
-    "credit_history_flag": {"overrides": {"credit_history_complete": "true"}},
     "trades_flag": {"trades": True},
     "trades_range": {
         "overrides": {"trades_requested_start_ms": "1", "trades_requested_end_ms": "2"}
@@ -273,7 +274,6 @@ _SEED_CLAUSE_CASES = {
         "overrides": {"history_oldest_mts_created": "1", "history_newest_mts_created": "2"}
     },
     "offer_history_pages": {"pages": "1"},
-    "credit_history_pages": {"overrides": {"credit_history_pages": "1"}},
 }
 
 
@@ -338,7 +338,6 @@ def test_seed_observation_is_never_resolution_or_operator_evidence(seeded_with_o
     ("mirror", "history_table", "kind"),
     [
         ("venue_offer_mirror", "ledger_observation_offer_history", "cancelled"),
-        ("venue_credit_mirror", "ledger_observation_credit_history", "closed"),
     ],
 )
 def test_seed_observation_is_never_mirror_terminal_evidence(
@@ -354,7 +353,7 @@ def test_seed_observation_is_never_mirror_terminal_evidence(
             f"terminal_evidence_id='{history_id}', terminal_kind='{kind}'"
         )
     # Control: the venue history row of the same object is accepted as terminal evidence.
-    evidence = _H if mirror == "venue_offer_mirror" else _HC
+    evidence = _H
     with seeded.begin() as conn:
         conn.exec_driver_sql(
             f"UPDATE {mirror} SET present_in_latest_accepted_snapshot=false, "
@@ -381,7 +380,6 @@ def _terminal_mirror_insert_sql(mirror: str, venue_id: str, history_id: str) -> 
     ("mirror", "history_table"),
     [
         ("venue_offer_mirror", "ledger_observation_offer_history"),
-        ("venue_credit_mirror", "ledger_observation_credit_history"),
     ],
 )
 def test_seed_observation_is_never_mirror_terminal_evidence_on_insert(

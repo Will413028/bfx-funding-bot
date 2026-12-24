@@ -204,21 +204,19 @@ def mirror_credit(m: MirrorCredit) -> CreditLifetime | None:
     The opening is the venue's MTS_OPENING (``mts_opening``), the key trades are matched on,
     so a loan-derived credit (created after its opening) falls in the originating trade's
     group and week, as it does once it is in ``funding_credit_history``.
-    An ended credit ends at ``mts_updated`` until the history sync lands its real close."""
+    The mirror does not know when a credit ended: it counts as open until the hourly
+    CreditHistorySync lands its real close."""
     if m.rate is None or m.period_days is None:
         return None
     created = m.mts_created if m.mts_created is not None else m.mts_opening
     opened = m.mts_opening if m.mts_opening is not None else m.mts_created
     if created is None or opened is None:
         return None
-    closed = None
-    if m.terminal:
-        closed = max(int(m.mts_updated if m.mts_updated is not None else opened), int(opened))
     prefix = LOAN_ID_PREFIX if m.source_kind == "loan" else ""
     return CreditLifetime(
         credit_id=f"{prefix}{m.venue_credit_id}", symbol=m.symbol, amount=abs(m.amount),
         rate=m.rate, period_days=m.period_days, mts_create=int(created),
-        opened_ms=int(opened), closed_ms=closed,
+        opened_ms=int(opened), closed_ms=None,
     )
 
 
@@ -271,8 +269,8 @@ async def load_credit_inputs(
 
     credits = [credit_from_history(r) for r in history]
     seen = {c.credit_id for c in credits}
-    # Credits not yet in the history: the ledger mirror (open ones, and the ones it knows
-    # ended until CreditHistorySync lands them).
+    # Credits not yet in the history: the ledger mirror (open ones, and ended
+    # ones until CreditHistorySync lands them).
     for m in mirror:
         lifetime = mirror_credit(m)
         if lifetime is not None and lifetime.credit_id not in seen:

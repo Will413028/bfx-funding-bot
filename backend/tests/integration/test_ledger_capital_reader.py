@@ -151,7 +151,7 @@ class Book:
         handle = handle or await self.begin(started)
         first = replace(observation or _observation(), finished_at_ms=finished)
         confirmation = replace(
-            first, finished_at_ms=confirmed, offer_history=(), credit_history=(), trades=()
+            first, finished_at_ms=confirmed, offer_history=(), trades=()
         )
         async with self.factory.begin() as session:
             result = await OBSERVATIONS.accept(

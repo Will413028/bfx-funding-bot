@@ -21,7 +21,7 @@ from bfx_funding_bot.external.bitfinex.observations import (
 )
 from bfx_funding_bot.modules.execution.protocols import AccountContext, Credentials
 
-KINDS = ("offer", "credit", "loan", "trade")
+KINDS = ("offer", "trade")  # the streams with a paged history read
 
 
 def _ctx() -> AccountContext:
@@ -32,7 +32,7 @@ def _ctx() -> AccountContext:
 
 def _row(kind: str, row_id: int, mts: int) -> list[Any]:
     if kind == "offer":
-        # the venue filters offers (like credits) by MTS_UPDATE; both stamps equal here
+        # the venue filters offers by MTS_UPDATE; both stamps equal here
         return [row_id, "fUST", mts, mts, "NEGATIVE", "NEGATIVE", "LIMIT",
                 None, None, 0, "CANCELED", None, None, None, "WIRE", 2, "extra"]
     if kind in ("credit", "loan"):
@@ -55,9 +55,7 @@ async def _fetch(rest: BitfinexAuthREST, kind: str, **kwargs: Any) -> Any:
 def _id(row: Any, kind: str) -> str:
     if kind == "offer":
         return row.venue_offer_id
-    if kind == "trade":
-        return str(row.trade_id)
-    return row.credit_id
+    return str(row.trade_id)
 
 
 @pytest.mark.asyncio
@@ -251,10 +249,6 @@ async def test_history_decimals_and_raw_rows_preserve_all_wire_digits(kind: str,
     if kind == "offer":
         assert row.amount_original == Decimal(value)
         assert row.status == "CANCELED" and row.raw[4] == Decimal(f"-{value}")
-    if kind in ("credit", "loan"):
-        assert row.credit_id == "7" and row.source_kind == kind
-        assert row.mts_opening == 150 and row.mts_created == 199 and row.mts_updated == 200
-        assert row.status == "CLOSED (used)" and row.raw[7] == row.status
     if kind == "trade":
         assert row.offer_id == 99 and row.maker is True and row.raw[4] == Decimal(f"-{value}")
 
@@ -283,7 +277,8 @@ async def test_active_streams_are_decimal_raw_preserving_and_keep_unknown_status
     assert requests[0].url.path == f"/v2/auth/r/funding/{endpoint}" + (f"/{symbol}" if symbol else "")
     assert requests[0].content == b"{}"
     if kind in ("credit", "loan"):
-        assert row.credit_id == "7" and row.source_kind == kind and row.mts_opening == 150
+        assert row.credit_id == "7" and row.source_kind == kind
+        assert row.mts_opening == 150 and row.mts_created == 199 and row.mts_updated == 200
 
 
 @pytest.mark.asyncio
@@ -344,9 +339,8 @@ async def test_legacy_offer_history_keeps_newer_rows_and_marks_incomplete() -> N
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["credit", "loan"])
-@pytest.mark.parametrize("active", [True, False])
 @pytest.mark.parametrize("opening", ["absent", "null", "invalid"])
-async def test_missing_mts_opening_raises(kind: str, active: bool, opening: str) -> None:
+async def test_missing_mts_opening_raises(kind: str, opening: str) -> None:
     row = _row(kind, 7, 200)
     if opening == "absent":
         row = row[:13]
@@ -355,10 +349,7 @@ async def test_missing_mts_opening_raises(kind: str, active: bool, opening: str)
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: _response([row]))) as http:
         rest = BitfinexAuthREST(http=http)
         with pytest.raises(BitfinexShapeError):
-            if active:
-                await getattr(rest, f"fetch_active_{kind}_observations")(ctx=_ctx())
-            else:
-                await _fetch(rest, kind)
+            await getattr(rest, f"fetch_active_{kind}_observations")(ctx=_ctx())
 
 
 @pytest.mark.asyncio

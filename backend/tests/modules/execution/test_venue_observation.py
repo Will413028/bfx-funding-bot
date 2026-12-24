@@ -23,7 +23,6 @@ from bfx_funding_bot.modules.execution.venue_observation import (
     OFFER_END_GRACE_MS,
     BitfinexVenueObservation,
     normalize_credit,
-    normalize_credit_history,
     normalize_offer,
     normalize_offer_history,
     normalize_wallet,
@@ -93,23 +92,6 @@ def test_offer_history_status_table(status: str, kind: str, prior: str) -> None:
 
 
 @pytest.mark.parametrize("source_kind", ["credit", "loan"])
-@pytest.mark.parametrize("status", [
-    "CLOSED (used)", "CLOSED (expired)", "CLOSED (reduced)",
-    # Seen in production funding_credit_history (2026-10-01 replay).
-    "CLOSED (no more position)", "CLOSED",
-])
-def test_credit_history_closed_status_table(status: str, source_kind: Any) -> None:
-    row = parse_credit_observations([credit_row(status)], source_kind=source_kind)[0]
-    result = normalize_credit_history(row)
-    assert result.terminal_kind == "closed" and result.credit.status == "active"
-    assert result.credit.source_kind == source_kind and result.credit.venue_credit_id == "20"
-    assert result.credit.mts_opening == 800_000 and result.occurred_at_ms == 999_800
-    assert result.credit.amount == Decimal("6.00000000000000004")
-    json.dumps(result.credit.raw)
-    assert result.credit.raw["row"][5] == "-6.00000000000000004"
-
-
-@pytest.mark.parametrize("source_kind", ["credit", "loan"])
 def test_active_credit_identity_and_required_opening(source_kind: Any) -> None:
     row = parse_credit_observations([credit_row()], source_kind=source_kind)[0]
     result = normalize_credit(row)
@@ -147,7 +129,6 @@ class Venue:
         }
         self.history: dict[str, Any] = {
             "offers": [offer_row("EXECUTED (was: PARTIALLY FILLED)")],
-            "credits": [credit_row("CLOSED (used)")], "loans": [],
             "trades": [[30, "fUST", 960_000, 10, "-6.00000000000000004",
                         "0.00030000000000000004", 2, 1]],
         }
@@ -168,10 +149,9 @@ class Venue:
             rows = self.history[kind]
             if kind == "offers" and "id" in body:  # by id (probed 2026-10-04): no time filter
                 rows = [row for row in rows if row[0] in body["id"]]
-            elif kind in ("offers", "credits"):  # the venue filters on MTS_UPDATE
-                stamp = {"offers": 3, "credits": 4}[kind]
-                rows = [row for row in rows if body["start"] <= row[stamp] <= body["end"]]
-            # Use the requested symbol; four independent fixtures need not
+            elif kind == "offers":  # the venue filters on MTS_UPDATE
+                rows = [row for row in rows if body["start"] <= row[3] <= body["end"]]
+            # Use the requested symbol; the fixtures need not
             # duplicate the same shape. Venue timestamps remain unchanged.
             rows = [[row[0], path.split("/")[2], *row[2:]] for row in rows]
         else:
@@ -180,7 +160,7 @@ class Venue:
 
 
 async def observe(venue: Venue, *, window: ObservationWindow = EMPTY_WINDOW,
-                  request_cap: int = 48) -> Any:
+                  request_cap: int = 28) -> Any:
     async with httpx.AsyncClient(transport=httpx.MockTransport(venue.handler)) as http:
         port: VenueObservation = BitfinexVenueObservation(
             rest=BitfinexAuthREST(http=http), ctx=CTX, scope=SCOPE,
@@ -191,18 +171,18 @@ async def observe(venue: Venue, *, window: ObservationWindow = EMPTY_WINDOW,
 async def test_request_order_confirmation_is_active_only_and_end_after_active() -> None:
     venue = Venue()
     first, confirmation, confirmation_start = await observe(venue)
-    history_paths = [f"funding/{kind}/fUST/hist" for kind in ("offers", "credits", "loans", "trades")]
+    history_paths = [f"funding/{kind}/fUST/hist" for kind in ("offers", "trades")]
     assert venue.paths == ACTIVE_PATHS + history_paths + ACTIVE_PATHS
     assert first.coverage.complete and confirmation.coverage.active_complete
-    assert not confirmation.offer_history and not confirmation.credit_history and not confirmation.trades
-    assert first.finished_at_ms == confirmation_start == QUERY_START + 800
-    assert confirmation.finished_at_ms == QUERY_START + 1200
+    assert not confirmation.offer_history and not confirmation.trades
+    assert first.finished_at_ms == confirmation_start == QUERY_START + 600
+    assert confirmation.finished_at_ms == QUERY_START + 1000
     assert first.coverage.history_requested_end_ms == QUERY_START + 400
     assert all(body["end"] == QUERY_START + 400 for _, body in venue.requests if "end" in body)
-    assert first.coverage.offer_history_pages == 1 and first.coverage.credit_history_pages == 2
+    assert first.coverage.offer_history_pages == 1
     assert first.coverage.wallet_pages == first.coverage.offer_pages == 1
     assert first.coverage.history_oldest_mts_created == 950_000
-    assert first.coverage.history_newest_mts_created == 990_000
+    assert first.coverage.history_newest_mts_created == 950_000
     assert first.trades[0].venue_offer_id == "10" and first.trades[0].maker is True
     assert first.trades[0].amount == Decimal("6.00000000000000004")
 
@@ -215,12 +195,12 @@ async def test_no_anchor_uses_query_start_minus_margin(has_credits: bool) -> Non
     first, _, _ = await observe(venue)
     assert first.coverage.history_requested_start_ms == 940_000
     assert first.coverage.trades_requested_start_ms == 940_000
-    assert [body["start"] for path, body in venue.requests if path.endswith("/hist")] == [940_000] * 4
+    assert [body["start"] for path, body in venue.requests if path.endswith("/hist")] == [940_000] * 2
 
 
 async def test_trades_share_the_history_range_whatever_the_credit_openings() -> None:
     """No credit is attributed to a cell, so no opening pulls the trades request back:
-    a loan opened long before the window leaves all four streams on one range."""
+    a loan opened long before the window leaves both streams on one range."""
     venue = Venue()
     venue.active["funding/loans"] = [credit_row(symbol="fUST", opening=700_000, row_id=21)]
     first, _, _ = await observe(venue, window=ObservationWindow(980_000, 920_000))
@@ -242,9 +222,9 @@ async def test_symbol_union_wallets_active_credits_and_loans() -> None:
     first, _, _ = await observe(venue)
     assert venue.paths == ACTIVE_PATHS + [
         f"funding/{kind}/{symbol}/hist" for symbol in ("fBTC", "fETH", "fUSD", "fUST")
-        for kind in ("offers", "credits", "loans", "trades")] + ACTIVE_PATHS
+        for kind in ("offers", "trades")] + ACTIVE_PATHS
     assert first.coverage.complete
-    assert first.coverage.offer_history_pages == 4 and first.coverage.credit_history_pages == 8
+    assert first.coverage.offer_history_pages == 4
     assert first.coverage.history_symbols == frozenset({"fBTC", "fETH", "fUSD", "fUST"})
 
 
@@ -269,19 +249,17 @@ async def test_unknown_active_status_raises_without_observation(stream: str, unk
     assert all(not path.endswith("/hist") for path in venue.paths)
 
 
-@pytest.mark.parametrize("stream", ["offers", "credits", "loans"])
-async def test_unknown_history_status_incomplete_and_alert(stream: str, monkeypatch: Any) -> None:
+async def test_unknown_history_status_incomplete_and_alert(monkeypatch: Any) -> None:
     venue = Venue()
-    venue.history[stream] = [offer_row("NEW VENUE STATUS") if stream == "offers" else credit_row("NEW VENUE STATUS")]
+    venue.history["offers"] = [offer_row("NEW VENUE STATUS")]
     emitted: list[tuple[str, dict[str, Any]]] = []
     monkeypatch.setattr(alerts, "emit", lambda event, **fields: emitted.append((event, fields)))
     first, confirmation, _ = await observe(venue)
     assert not first.coverage.complete and confirmation.coverage.active_complete
-    assert first.coverage.offer_history_complete is (stream != "offers")
-    assert first.coverage.credit_history_complete is (stream == "offers")
+    assert not first.coverage.offer_history_complete
     assert first.coverage.trades_complete
     assert len(emitted) == 1 and emitted[0][0] == HISTORY_INCOMPLETE_ALERT
-    assert emitted[0][1]["stream"] == stream and emitted[0][1]["level"] == alerts.WARNING
+    assert emitted[0][1]["stream"] == "offers" and emitted[0][1]["level"] == alerts.WARNING
     assert "NEW VENUE STATUS" in emitted[0][1]["reason"]
 
 
@@ -298,7 +276,7 @@ async def test_active_failure_raises_even_in_confirmation(stream: str, confirmat
         await observe(venue)
 
 
-@pytest.mark.parametrize("stream", ["offers", "credits", "loans", "trades"])
+@pytest.mark.parametrize("stream", ["offers", "trades"])
 async def test_history_failure_only_marks_affected_coverage_and_alerts(stream: str, monkeypatch: Any) -> None:
     venue = Venue()
     venue.override = lambda path, _: (httpx.Response(500, json=["error", 500, "offline failure"])
@@ -308,9 +286,8 @@ async def test_history_failure_only_marks_affected_coverage_and_alerts(stream: s
     first, confirmation, _ = await observe(venue)
     assert not first.coverage.complete and confirmation.coverage.active_complete
     assert first.coverage.offer_history_complete is (stream != "offers")
-    assert first.coverage.credit_history_complete is (stream not in ("credits", "loans"))
     assert first.coverage.trades_complete is (stream != "trades")
-    assert first.coverage.offer_history_pages == 1 and first.coverage.credit_history_pages == 2
+    assert first.coverage.offer_history_pages == 1
     assert emitted == [stream]
 
 
@@ -327,13 +304,12 @@ async def test_shared_budget_exhaustion_is_incomplete_and_reserves_confirmation(
     venue = Venue()
     emitted: list[str] = []
     monkeypatch.setattr(alerts, "emit", lambda _, **fields: emitted.append(fields["stream"]))
-    # Two history slots only: offer + credit use them; loan/trade are incomplete.
-    first, confirmation, _ = await observe(venue, request_cap=10)
-    assert venue.paths == [*ACTIVE_PATHS, "funding/offers/fUST/hist", "funding/credits/fUST/hist", *ACTIVE_PATHS]
+    # One history slot only: offers use it; trades are incomplete.
+    first, confirmation, _ = await observe(venue, request_cap=9)
+    assert venue.paths == [*ACTIVE_PATHS, "funding/offers/fUST/hist", *ACTIVE_PATHS]
     assert first.coverage.offer_history_complete
-    assert not first.coverage.credit_history_complete and not first.coverage.trades_complete
-    assert first.coverage.credit_history_pages == 1
-    assert confirmation.coverage.active_complete and emitted == ["loans", "trades"]
+    assert not first.coverage.trades_complete
+    assert confirmation.coverage.active_complete and emitted == ["trades"]
     assert first.coverage.history_requested_start_ms == 940_000
 
 
@@ -342,14 +318,14 @@ async def test_budget_is_shared_across_symbols(monkeypatch: Any) -> None:
     venue.active["wallets"].append(["funding", "USD", "0", 0, "0"])
     emitted: list[tuple[str, str]] = []
     monkeypatch.setattr(alerts, "emit", lambda _, **fields: emitted.append((fields["symbol"], fields["stream"])))
-    # Four slots finish fUSD; fUST must not get a fresh budget.
-    first, confirmation, _ = await observe(venue, request_cap=12)
+    # Two slots finish fUSD; fUST must not get a fresh budget.
+    first, confirmation, _ = await observe(venue, request_cap=10)
     assert venue.paths == ACTIVE_PATHS + [f"funding/{kind}/fUSD/hist" for kind in
-                                        ("offers", "credits", "loans", "trades")] + ACTIVE_PATHS
+                                        ("offers", "trades")] + ACTIVE_PATHS
     assert not first.coverage.offer_history_complete
-    assert not first.coverage.credit_history_complete and not first.coverage.trades_complete
+    assert not first.coverage.trades_complete
     assert confirmation.coverage.active_complete
-    assert emitted == [("fUST", kind) for kind in ("offers", "credits", "loans", "trades")]
+    assert emitted == [("fUST", kind) for kind in ("offers", "trades")]
 
 
 async def test_five_page_cap_incomplete_even_with_request_budget_remaining(monkeypatch: Any) -> None:
@@ -368,7 +344,7 @@ async def test_five_page_cap_incomplete_even_with_request_budget_remaining(monke
     first, confirmation, _ = await observe(venue)
     assert first.coverage.offer_history_pages == 5
     assert not first.coverage.offer_history_complete and confirmation.coverage.active_complete
-    assert first.coverage.credit_history_complete and first.coverage.trades_complete
+    assert first.coverage.trades_complete
     assert emitted == ["offers"]
 
 
@@ -392,14 +368,6 @@ async def test_only_funding_wallets_enter_the_observation() -> None:
     first, confirmation, _ = await observe(venue)
     assert {w.wallet_type for w in first.wallets} == {"funding"}
     assert {w.wallet_type for w in confirmation.wallets} == {"funding"}
-
-
-@pytest.mark.parametrize("status", ["CLOSEDISH", "ACTIVE", "EXPIRED"])
-def test_credit_history_rejects_non_closed_status(status: str) -> None:
-    row = parse_credit_observations([credit_row(status)], source_kind="credit")[0]
-    with pytest.raises(ValueError, match="history status"):
-        normalize_credit_history(row)
-
 
 
 # --- F2: offers that vanished from the active list are looked up by id -------------------
@@ -462,7 +430,7 @@ async def test_a_vanished_id_the_venue_does_not_return_is_incomplete(monkeypatch
     first, _, _ = await observe(venue, window=_vanish_window(77, 78))
     assert [item.offer.venue_offer_id for item in first.offer_history] == ["77"]
     assert not first.coverage.offer_history_complete and not first.coverage.complete
-    assert first.coverage.credit_history_complete  # per stream, not a blanket flag
+    assert first.coverage.trades_complete  # per stream, not a blanket flag
     assert [(f["stream"], f["reason"]) for f in emitted] == [
         ("offers_by_id", "not_returned")]
 
@@ -504,16 +472,16 @@ async def test_by_id_requests_draw_on_the_shared_budget(monkeypatch: Any) -> Non
     venue.active["funding/offers"] = []
     venue.history["offers"] = [_ended(77, updated=500)]
     monkeypatch.setattr(alerts, "emit", lambda *_, **__: None)
-    # 4 active + offers window + one by-id = 6 slots; credits, loans, trades starve.
+    # 4 active + offers window + one by-id = 6 slots; trades starve.
     first, confirmation, _ = await observe(venue, window=_vanish_window(77), request_cap=10)
     assert len(_by_id_requests(venue)) == 1 and first.coverage.offer_history_complete
-    assert not first.coverage.credit_history_complete and confirmation.coverage.active_complete
+    assert not first.coverage.trades_complete and confirmation.coverage.active_complete
 
 
 # --- C+E: grace for an id the venue does not return, then an unconfirmed end ------------------
 
 async def _cycles(venue: Venue, windows: list[ObservationWindow], *, gaps: list[int],
-                  restart_before: frozenset[int] = frozenset(), request_cap: int = 48) -> list[Any]:
+                  restart_before: frozenset[int] = frozenset(), request_cap: int = 28) -> list[Any]:
     """Run observations on one port (a process), advancing the clock by ``gaps`` between them."""
     out: list[Any] = []
     async with httpx.AsyncClient(transport=httpx.MockTransport(venue.handler)) as http:
@@ -632,8 +600,9 @@ async def test_by_id_rows_are_their_own_evidence_not_window_coverage() -> None:
     assert [i.offer.venue_offer_id for i in first.offer_history] == ["77"]  # terminal evidence
     cov = first.coverage
     assert cov.offer_history_pages == 1  # the windowed query only, not the lookup request
-    assert (cov.history_requested_start_ms, cov.history_oldest_mts_created) == (910_000, 990_000)
-    assert cov.history_oldest_mts_created != 100 and cov.history_newest_mts_created == 990_000
+    # The window holds no row: the looked-up offer's creation time (100) is not its bound.
+    assert cov.history_requested_start_ms == 910_000
+    assert cov.history_oldest_mts_created is None and cov.history_newest_mts_created is None
 
 
 def test_the_adapter_output_is_json_safe_for_every_decimal() -> None:

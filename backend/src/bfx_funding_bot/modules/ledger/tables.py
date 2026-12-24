@@ -218,12 +218,10 @@ class LedgerObservationRow(Base):
     credits_complete: Mapped[bool] = mapped_column(Boolean, nullable=False)
     loans_complete: Mapped[bool] = mapped_column(Boolean, nullable=False)
     offer_history_complete: Mapped[bool] = mapped_column(Boolean, nullable=False)
-    credit_history_complete: Mapped[bool] = mapped_column(Boolean, nullable=False)
     trades_complete: Mapped[bool] = mapped_column(Boolean, nullable=False)
     trades_requested_start_ms: Mapped[int | None] = mapped_column(BigInteger)
     trades_requested_end_ms: Mapped[int | None] = mapped_column(BigInteger)
     offer_history_pages: Mapped[int | None] = mapped_column(Integer)
-    credit_history_pages: Mapped[int | None] = mapped_column(Integer)
     history_requested_start_ms: Mapped[int | None] = mapped_column(BigInteger)
     history_requested_end_ms: Mapped[int | None] = mapped_column(BigInteger)
     history_oldest_mts_created: Mapped[int | None] = mapped_column(BigInteger)
@@ -250,15 +248,15 @@ class LedgerObservationRow(Base):
         CheckConstraint(
             "NOT accepted OR origin <> 'venue' OR (wallets_complete AND "
             "offers_complete AND credits_complete AND loans_complete AND "
-            "offer_history_complete AND credit_history_complete AND trades_complete)",
+            "offer_history_complete AND trades_complete)",
             name="ck_ledger_observation_acceptance",
         ),
         CheckConstraint(
             "origin <> 'legacy_seed' OR (accepted AND NOT wallets_complete AND "
-            "NOT offer_history_complete AND NOT credit_history_complete AND "
+            "NOT offer_history_complete AND "
             "NOT trades_complete AND trades_requested_start_ms IS NULL AND "
             "history_requested_start_ms IS NULL AND history_oldest_mts_created IS NULL AND "
-            "offer_history_pages IS NULL AND credit_history_pages IS NULL)",
+            "offer_history_pages IS NULL)",
             name="ck_ledger_observation_seed",
         ),
         CheckConstraint(
@@ -280,8 +278,7 @@ class LedgerObservationRow(Base):
             "first_digest = confirmation_digest", name="ck_ledger_observation_matching_digest"
         ),
         CheckConstraint(
-            "(offer_history_pages IS NULL OR offer_history_pages >= 0) AND "
-            "(credit_history_pages IS NULL OR credit_history_pages >= 0)",
+            "offer_history_pages IS NULL OR offer_history_pages >= 0",
             name="ck_ledger_observation_history_pages",
         ),
         Index(
@@ -421,41 +418,6 @@ class LedgerObservationOfferHistoryRow(Base):
     )
 
 
-class LedgerObservationCreditHistoryRow(Base):
-    __tablename__ = "ledger_observation_credit_history"
-    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
-    observation_id: Mapped[UUID] = mapped_column(
-        PG_UUID(as_uuid=True),
-        ForeignKey("ledger_observation.id", ondelete="RESTRICT"),
-        nullable=False,
-    )
-    venue_credit_id: Mapped[str] = mapped_column(Text, nullable=False)
-    source_kind: Mapped[str] = mapped_column(Text, nullable=False)
-    symbol: Mapped[str] = mapped_column(Text, nullable=False)
-    amount: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
-    rate: Mapped[Decimal | None] = mapped_column(Numeric)
-    period_days: Mapped[int | None] = mapped_column(Integer)
-    status: Mapped[str] = mapped_column(Text, nullable=False)
-    flags: Mapped[dict[str, Any] | int | None] = mapped_column(_JSON)
-    mts_created: Mapped[int | None] = mapped_column(BigInteger)
-    mts_updated: Mapped[int | None] = mapped_column(BigInteger)
-    mts_opening: Mapped[int | None] = mapped_column(BigInteger)
-    terminal_kind: Mapped[str] = mapped_column(Text, nullable=False)
-    occurred_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    raw: Mapped[dict[str, Any]] = mapped_column(_JSON, nullable=False)
-    __table_args__ = (
-        Index("ix_ledger_observation_credit_history_observation", "observation_id"),
-        CheckConstraint("source_kind IN ('credit','loan')", name="ck_ledger_credit_history_source"),
-        CheckConstraint(
-            "amount >= 0 AND (rate IS NULL OR rate >= 0) AND (period_days IS NULL OR "
-            "period_days > 0) AND (mts_created IS NULL OR mts_created >= 0) AND "
-            "(mts_updated IS NULL OR mts_updated >= 0) AND (mts_opening IS NULL OR "
-            "mts_opening >= 0) AND occurred_at_ms >= 0",
-            name="ck_ledger_credit_history_time",
-        ),
-    )
-
-
 class LedgerObservationTradeRow(Base):
     """Funding trades fetched with the first observation (evidence, not in the digest)."""
 
@@ -556,11 +518,6 @@ class VenueCreditMirrorRow(Base):
         nullable=False,
     )
     present_in_latest_accepted_snapshot: Mapped[bool] = mapped_column(Boolean, nullable=False)
-    terminal_evidence_id: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True),
-        ForeignKey("ledger_observation_credit_history.id", ondelete="RESTRICT"),
-    )
-    terminal_kind: Mapped[str | None] = mapped_column(Text)
     __table_args__ = (
         CheckConstraint("source_kind IN ('credit','loan')", name="ck_venue_credit_mirror_source"),
         CheckConstraint(
@@ -569,11 +526,6 @@ class VenueCreditMirrorRow(Base):
             "(mts_updated IS NULL OR mts_updated >= 0) AND (mts_opening IS NULL OR "
             "mts_opening >= 0)",
             name="ck_venue_credit_mirror_amount",
-        ),
-        CheckConstraint(
-            "(terminal_evidence_id IS NULL) = (terminal_kind IS NULL) AND "
-            "(terminal_evidence_id IS NULL OR NOT present_in_latest_accepted_snapshot)",
-            name="ck_venue_credit_mirror_terminal",
         ),
         Index(
             "ix_venue_credit_mirror_live",
@@ -1023,7 +975,6 @@ LEDGER_TABLES = (
     LedgerObservationOfferRow.__table__,
     LedgerObservationCreditRow.__table__,
     LedgerObservationOfferHistoryRow.__table__,
-    LedgerObservationCreditHistoryRow.__table__,
     LedgerObservationTradeRow.__table__,
     VenueOfferMirrorRow.__table__,
     VenueCreditMirrorRow.__table__,

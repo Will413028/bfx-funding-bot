@@ -2,10 +2,10 @@
 
 The journal above the switch's watermark, newest first, then the frozen legacy event log below
 it, behind one opaque cursor (plan Q4). A seeded attempt (legacy times, before the watermark)
-is not shown twice. Above the watermark the venue's fills and credit ends come from the
+is not shown twice. Above the watermark the venue's fills come from the
 ledger's observations, once per venue key however many observations (fenced ones too) saw them:
-fills of the bot's own offers only (named by an outcome or a resolution), credit ends of credits
-only (not loans), as the archive has them.
+fills of the bot's own offers only (named by an outcome or a resolution). Credit ends come from
+the synced ``funding_credit_history``, credits only (not loans), as the archive has them.
 
 Mutation checks (one at a time; revert after each):
 
@@ -14,7 +14,7 @@ Mutation checks (one at a time; revert after each):
 * drop the watermark filter: the seeded attempt appears.
 * the archive continuation is dropped: the last page misses the event-log rows.
 * the journal reads ``normalized_payload``: every request fails under the column grant.
-* drop a ``DISTINCT ON`` (fills or credit ends): ``test_venue_ends_are_shown_once_above_the_watermark``.
+* drop the fills' ``DISTINCT ON``: ``test_venue_ends_are_shown_once_above_the_watermark``.
 * drop the fills' watermark filter: the same test (the pre-switch fill appears).
 * drop the fills' own-offer filter: the same test (the foreign fill appears).
 * drop the resolutions from the own offers: the same test (the bound FRR fill is missing).
@@ -23,7 +23,7 @@ Mutation checks (one at a time; revert after each):
   ``test_another_scopes_observations_and_journal_add_nothing``.
 * own offers only from outcomes completed after the watermark:
   ``test_a_seeded_offer_filled_after_the_switch_is_a_fill``.
-* read the credit history's ``raw``: every request fails under the column grant.
+* time a credit end by ``mts_update``, or drop its account predicate: the same two tests.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -38,7 +39,6 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
-from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bfx_funding_bot.apps.read_models import build_read_models
@@ -50,10 +50,11 @@ from bfx_funding_bot.modules.api.projections import build_projections_router
 from bfx_funding_bot.modules.execution.archived_execution_history import (
     ArchivedExecutionHistory,
 )
-from bfx_funding_bot.modules.ledger import CreditHistory, OfferHistory, Scope
+from bfx_funding_bot.modules.ledger import OfferHistory, Scope
+from bfx_funding_bot.modules.live_validation.tables import FundingCreditHistoryRow
 from tests.pg_templates import OPEN_LEGACY_ARCHIVE_SQL
 
-from .test_ledger_basis import _credit, _observation, _offer
+from .test_ledger_basis import _observation, _offer
 from .test_ledger_capital_reader import SCOPE, Book
 from .test_ledger_capital_reader import book as book
 from .test_ledger_schema_roles import ledger_db  # noqa: F401 - fixture dependency
@@ -204,17 +205,20 @@ async def _venue_ends(book: Book) -> None:
     foreign = OfferHistory(_offer("foreign-1", "85", "0", created=2_000), "executed", 2_600)
     frr = _offer("f-bound", "90", "0", created=2_000)
     frr_fill = OfferHistory(replace(frr, rate=None, rate_observed=False), "executed", 2_800)
-    closed = CreditHistory(_credit("77", "60", opening=2_500), "closed", 2_700)
-    loan = CreditHistory(_credit("88", "40", opening=2_500, kind="loan"), "closed", 2_650)
+    # A closed row's MTS_UPDATE is its creation: the end is the last payout. 66 ended before
+    # the switch (the archive's); 99 has no payout: it falls
+    # back to MTS_UPDATE (800), also before the switch.
+    await _closed_credits(book, SCOPE.exchange_account_id, (77, "credit", "60", 2_700),
+                          (88, "loan", "40", 2_650), (66, "credit", "30", 900),
+                          (99, "credit", "20", None))
     fenced = await book.begin(3_300)
     current = await book.begin(3_310)
     assert await book.accept(
-        _observation(history=(early, fill), credit_history=(closed,)),
+        _observation(history=(early, fill)),
         handle=fenced, started=3_300, finished=3_320, confirmed=3_330,
     ) == "fenced"
     assert await book.accept(
-        _observation(history=(fill, fill, canceled, foreign, frr_fill),
-                     credit_history=(closed, loan)),
+        _observation(history=(fill, fill, canceled, foreign, frr_fill)),
         handle=current, started=3_310, finished=3_340, confirmed=3_350,
     ) == "accepted"
 
@@ -265,12 +269,22 @@ async def test_the_fill_filter_walks_from_the_observations_into_the_archive(
     assert [[row["occurredAtMs"] for row in p] for p in ends] == [[2_700]]
 
 
-async def _observe(
-    book: Book, at: int, *, history: tuple[OfferHistory, ...] = (),
-    credit_history: tuple[CreditHistory, ...] = (),
+async def _closed_credits(
+    book: Book, account: UUID, *ends: tuple[int, str, str, int | None],
 ) -> None:
+    """``funding_credit_history`` rows ``(id, kind, amount, last payout)`` as the hourly sync
+    stores them."""
+    async with book.factory.begin() as session:
+        session.add_all(FundingCreditHistoryRow(
+            exchange_account_id=account, kind=kind, credit_id=credit_id, symbol="fUST", side=1,
+            mts_create=800, mts_update=800, amount=Decimal(amount), status="CLOSED",
+            rate=Decimal("0.0001"), period_days=2, mts_opening=800, mts_last_payout=ended,
+        ) for credit_id, kind, amount, ended in ends)
+
+
+async def _observe(book: Book, at: int, *, history: tuple[OfferHistory, ...] = ()) -> None:
     assert await book.accept(
-        _observation(history=history, credit_history=credit_history),
+        _observation(history=history),
         started=at, finished=at + 10, confirmed=at + 20,
     ) == "accepted"
 
@@ -306,24 +320,11 @@ async def test_another_scopes_observations_and_journal_add_nothing(book, monkeyp
     await other.accept()
     await other.attempt("11", outcome="ack", venue_offer_id="theirs", started_at_ms=2_000,
                         completed_at_ms=2_010)
-    await _observe(other, 3_300, history=(_fill("o-1", 2_900),), credit_history=(
-        CreditHistory(_credit("99", "10", opening=2_000), "closed", 2_900),))
+    await _observe(other, 3_300, history=(_fill("o-1", 2_900),))
+    await _closed_credits(book, account, (99, "credit", "10", 2_900))
     # SCOPE's own observation sees the offer only the other scope's journal names.
     await _observe(book, 3_400, history=(_fill("theirs", 2_950),))
     assert await _history(book, monkeypatch) == own
-
-
-async def test_the_web_api_cannot_read_the_credit_history_payload(book) -> None:
-    await _venue_ends(book)
-    async with book.factory() as session, session.begin():
-        await session.execute(text("SET LOCAL ROLE bfx_webapi"))
-        assert await session.scalar(text(
-            "SELECT count(*) FROM ledger_observation_credit_history "
-            "WHERE terminal_kind = 'closed'")) == 3
-    with pytest.raises(ProgrammingError, match="permission denied"):
-        async with book.factory() as session, session.begin():
-            await session.execute(text("SET LOCAL ROLE bfx_webapi"))
-            await session.execute(text("SELECT raw FROM ledger_observation_credit_history"))
 
 
 # --- the archive alone: ``ArchivedExecutionHistory`` behind the router ---------------------------

@@ -55,8 +55,6 @@ class MirrorCredit:
     period_days: int | None
     mts_created: int | None
     mts_opening: int | None
-    mts_updated: int | None
-    terminal: bool  # ended: a terminal evidence row closed it (``mts_updated`` = its end)
 
 
 async def journal_offer_cells(
@@ -113,8 +111,6 @@ async def mirror_credits(session: AsyncSession, scope: Scope) -> tuple[MirrorCre
             VenueCreditMirrorRow.period_days,
             VenueCreditMirrorRow.mts_created,
             VenueCreditMirrorRow.mts_opening,
-            VenueCreditMirrorRow.mts_updated,
-            VenueCreditMirrorRow.terminal_kind.is_not(None),
         )
         .where(
             VenueCreditMirrorRow.exchange_account_id == scope.exchange_account_id,
@@ -124,9 +120,8 @@ async def mirror_credits(session: AsyncSession, scope: Scope) -> tuple[MirrorCre
     return tuple(
         MirrorCredit(
             str(credit_id), kind, symbol, Decimal(amount),
-            None if rate is None else Decimal(rate), period_days, created, opening, updated,
-            terminal=bool(terminal),
+            None if rate is None else Decimal(rate), period_days, created, opening,
         )
-        for credit_id, kind, symbol, amount, rate, period_days, created, opening, updated,
-        terminal in rows.tuples()
+        for credit_id, kind, symbol, amount, rate, period_days, created, opening
+        in rows.tuples()
     )

@@ -41,7 +41,6 @@ from bfx_funding_bot.modules.ledger import (
     Attempt,
     Coverage,
     Credit,
-    CreditHistory,
     Observation,
     Offer,
     OfferHistory,
@@ -80,22 +79,11 @@ def _engine(sync_engine):
 
 def _coverage() -> Coverage:
     return Coverage(
-        True,
-        True,
-        True,
-        True,
-        True,
-        True,
-        1,
-        1,
-        1,
-        1,
-        1,
-        1,
-        0,
-        5000,
-        None,
-        None,
+        wallets_complete=True, offers_complete=True, credits_complete=True,
+        loans_complete=True, offer_history_complete=True,
+        wallet_pages=1, offer_pages=1, credit_pages=1, loan_pages=1, offer_history_pages=1,
+        history_requested_start_ms=0,
+        history_requested_end_ms=5000,
         trades_complete=True,
         trades_requested_start_ms=0,
         trades_requested_end_ms=105_000,
@@ -166,13 +154,12 @@ def _observation(
     history: tuple[OfferHistory, ...] = (),
     trades: tuple[Trade, ...] = (),
     usd: bool = False,
-    credit_history: tuple[CreditHistory, ...] = (),
 ) -> Observation:
     wallets = [Wallet("funding", "UST", Decimal(available), Decimal(available), "fUST")]
     if usd:
         wallets.append(Wallet("funding", "USD", Decimal("5"), Decimal("5"), "fUSD"))
     return Observation(
-        tuple(wallets), offers, credits, _coverage(), 2, history, credit_history, trades
+        tuple(wallets), offers, credits, _coverage(), 2, history, trades
     )
 
 
@@ -215,7 +202,6 @@ class Ledger:
                     observation,
                     finished_at_ms=started_at_ms + 3,
                     offer_history=(),
-                    credit_history=(),
                     trades=(),
                 ),
                 started_at_ms + 2,

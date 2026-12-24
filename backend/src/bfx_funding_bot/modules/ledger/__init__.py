@@ -73,11 +73,9 @@ type UncertaintyKind = Literal["submit_outcome_unknown", "unattributed_venue_off
 type OfferStatus = Literal["active", "partially_filled"]
 type CreditStatus = Literal["active"]
 type OfferTerminalKind = Literal["executed", "canceled"]
-type CreditTerminalKind = Literal["closed"]
 OFFER_STATUSES: frozenset[str] = frozenset(("active", "partially_filled"))
 CREDIT_STATUSES: frozenset[str] = frozenset(("active",))
 OFFER_TERMINAL_KINDS: frozenset[str] = frozenset(("executed", "canceled"))
-CREDIT_TERMINAL_KINDS: frozenset[str] = frozenset(("closed",))
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,13 +131,6 @@ class OfferHistory:
 
 
 @dataclass(frozen=True, slots=True)
-class CreditHistory:
-    credit: Credit
-    terminal_kind: CreditTerminalKind
-    occurred_at_ms: int
-
-
-@dataclass(frozen=True, slots=True)
 class Trade:
     """A funding trade (one of the account's offers matched); amount is absolute."""
 
@@ -153,7 +144,7 @@ class Trade:
     maker: bool | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Coverage:
     """What the port's reads cover. Two kinds of offer-history evidence, with two contracts:
 
@@ -175,13 +166,11 @@ class Coverage:
     credits_complete: bool
     loans_complete: bool
     offer_history_complete: bool
-    credit_history_complete: bool
     wallet_pages: int
     offer_pages: int
     credit_pages: int
     loan_pages: int
     offer_history_pages: int
-    credit_history_pages: int
     history_requested_start_ms: int | None = None
     history_requested_end_ms: int | None = None
     history_oldest_mts_created: int | None = None
@@ -211,7 +200,6 @@ class Coverage:
             (
                 self.active_complete,
                 self.offer_history_complete,
-                self.credit_history_complete,
                 self.trades_complete,
             )
         )
@@ -225,7 +213,6 @@ class Observation:
     coverage: Coverage
     finished_at_ms: int
     offer_history: tuple[OfferHistory, ...] = ()
-    credit_history: tuple[CreditHistory, ...] = ()
     trades: tuple[Trade, ...] = ()
     # Ids of offers that left the active list and that the venue still does not know
     # by id after the port's grace. No terminal row exists for them and none is made:
@@ -1330,7 +1317,6 @@ class CommandJournal(Protocol):
 __all__ = [
     "BOOT_GRACE_MS",
     "CREDIT_STATUSES",
-    "CREDIT_TERMINAL_KINDS",
     "LEDGER_EPSILON",
     "MANUAL_RESOLUTION_DECISIONS",
     "OBSERVATION_REF_PREFIX",
@@ -1365,10 +1351,8 @@ __all__ = [
     "Coverage",
     "Credit",
     "CreditCloseHint",
-    "CreditHistory",
     "CreditKind",
     "CreditStatus",
-    "CreditTerminalKind",
     "CycleResult",
     "ExecutionCursorError",
     "ExecutionEventView",

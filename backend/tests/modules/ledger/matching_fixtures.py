@@ -51,9 +51,9 @@ def history(venue_id: str = "o-1", kind: str = "executed", **changes: Any) -> Of
 def coverage(**changes: Any) -> Coverage:
     base = Coverage(
         wallets_complete=True, offers_complete=True, credits_complete=True, loans_complete=True,
-        offer_history_complete=True, credit_history_complete=True,
+        offer_history_complete=True,
         wallet_pages=1, offer_pages=1, credit_pages=1, loan_pages=1,
-        offer_history_pages=1, credit_history_pages=1,
+        offer_history_pages=1,
         history_requested_start_ms=HISTORY_START, history_requested_end_ms=HISTORY_END,
         trades_complete=True, history_symbols=frozenset({"fUST"}),
     )

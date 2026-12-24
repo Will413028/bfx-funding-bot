@@ -20,7 +20,6 @@ _PROMOTED = {
     "Offer",
     "Credit",
     "OfferHistory",
-    "CreditHistory",
     "Trade",
     "Coverage",
     "Observation",
@@ -31,11 +30,9 @@ _PROMOTED = {
     "OfferStatus",
     "CreditStatus",
     "OfferTerminalKind",
-    "CreditTerminalKind",
     "OFFER_STATUSES",
     "CREDIT_STATUSES",
     "OFFER_TERMINAL_KINDS",
-    "CREDIT_TERMINAL_KINDS",
     "LedgerObservations",
 }
 _READS = {
@@ -77,13 +74,12 @@ def test_promoted_names_are_exported() -> None:
 
 def test_internal_acceptance_uses_the_facade_types() -> None:
     """One definition: the implementation validates and returns the public DTOs."""
-    for name in ("Wallet", "Observation", "OfferHistory", "CreditHistory", "Acceptance"):
+    for name in ("Wallet", "Observation", "OfferHistory", "Acceptance"):
         assert getattr(observation, name) is getattr(ledger, name)
     assert observation.OFFER_STATUSES is ledger.OFFER_STATUSES
     assert frozenset(("active", "partially_filled")) == ledger.OFFER_STATUSES
     assert frozenset(("active",)) == ledger.CREDIT_STATUSES
     assert frozenset(("executed", "canceled")) == ledger.OFFER_TERMINAL_KINDS
-    assert frozenset(("closed",)) == ledger.CREDIT_TERMINAL_KINDS
 
 
 def test_ports_expose_their_methods() -> None:

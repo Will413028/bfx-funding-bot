@@ -150,6 +150,11 @@ def _production_moves_on(url: str) -> None:
             "AND table_name = 'capital_command_clock' "
             "AND column_name = 'deployment_environment'").fetchone() == (1,)
         column, value = _realm(realm)
+        history = conn.execute(
+            "SELECT to_regclass('public.ledger_observation_credit_history') IS NOT NULL"
+        ).fetchone() == (True,)  # older than a7d3f1c94e28
+        history_column, history_value = (
+            ("credit_history_complete, ", "true, ") if history else ("", ""))
         conn.execute(_outcome_sql(_T2))  # the pending attempt's outcome arrives
         conn.execute(_attempt_sql(_T3, _D3, 3, realm=realm))
         conn.execute(_outcome_sql(_T3))
@@ -162,10 +167,10 @@ def _production_moves_on(url: str) -> None:
             "INSERT INTO ledger_observation (id, query_id, exchange_account_id, "
             f"{column}schema_version, query_finished_at_ms, "
             "confirmation_finished_at_ms, accept_revision, wallets_complete, offers_complete, "
-            "credits_complete, loans_complete, offer_history_complete, credit_history_complete, "
-            "trades_complete, first_digest, confirmation_digest, accepted, evidence) VALUES "
-            f"('{_O2}', '{_Q2}', '{_A}', {value}1, 11, 12, 1, true, true, true, true, true, true, "
-            "true, 'd', 'd', false, '{}')"
+            "credits_complete, loans_complete, offer_history_complete, "
+            f"{history_column}trades_complete, first_digest, confirmation_digest, accepted, evidence) VALUES "
+            f"('{_O2}', '{_Q2}', '{_A}', {value}1, 11, 12, 1, true, true, true, true, true, "
+            f"{history_value}true, 'd', 'd', false, '{{}}')"
         )
         conn.execute(
             "INSERT INTO ledger_observation_wallet(observation_id, wallet_type, currency, "
