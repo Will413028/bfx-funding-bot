@@ -173,7 +173,6 @@ from bfx_funding_bot.modules.ledger import (
 from bfx_funding_bot.modules.live_validation.credit_history import CreditHistorySync
 from bfx_funding_bot.modules.live_validation.interest_ledger import (
     InterestLedgerSync,
-    funding_currency,
 )
 from bfx_funding_bot.modules.live_validation.regime import record_config_regime
 from bfx_funding_bot.modules.market._internal.book import FundingBookService, FundingBookStore
@@ -632,7 +631,7 @@ async def build_daemon(  # noqa: C901, PLR0912, PLR0915
     interest_ledger_sync = InterestLedgerSync(
         rest=auth_rest, ctx=account_ctx, session_factory=session_factory,
         exchange_account_id=account_bootstrap.exchange_account_id,
-        currencies=sorted({funding_currency(s) for s in configured_symbols(config.cells)}),
+        symbols=sorted(configured_symbols(config.cells)),
     )
     # Per-credit truth (credit history + funding trades), read-only: see credit_history.
     credit_history_sync = CreditHistorySync(
