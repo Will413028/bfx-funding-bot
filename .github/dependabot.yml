@@ -65,3 +65,6 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "python"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # A PostgreSQL major needs the data directory converted, not a new base image.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
