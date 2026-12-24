@@ -173,7 +173,6 @@ from bfx_funding_bot.modules.ledger import (
 from bfx_funding_bot.modules.live_validation.credit_history import CreditHistorySync
 from bfx_funding_bot.modules.live_validation.interest_ledger import (
     InterestLedgerSync,
-    funding_currency,
 )
 from bfx_funding_bot.modules.live_validation.regime import record_config_regime
 from bfx_funding_bot.modules.market._internal.book import FundingBookService, FundingBookStore
