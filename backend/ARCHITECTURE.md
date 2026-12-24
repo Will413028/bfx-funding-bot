@@ -688,7 +688,7 @@ env，移除 ambient `DR_*`、`DATABASE_URL`、`POSTGRES_*`、`BFX_*`、`COMPOSE
 前標記 cleanup eligibility；timeout 後仍須独立清理，先於 networks，整體 cleanup
 仍受獨立 30 秒 deadline 約束。
 
-pgBackRest 2.59.1 info 的 `timestamp.start/stop` 是 strict integer epoch；
+pgBackRest 2.60.1 info 的 `timestamp.start/stop` 是 strict integer epoch；
 stanza/repository `status.code` 必須為 integer 0。Smoke raw stdout/stderr 只進
 trap-cleaned private temp，輸出固定 markers。Backup refresh 先失效舊 evidence；
 atomic persistence 遇 ENOSPC 亦須 remove/truncate 舊綠燈，wrapper 失敗不得 cat 舊報告。
@@ -990,7 +990,7 @@ allowlist 或第二個 postgres，理由是單一 VM 的管理成本；最小權
 | 備份 | VM，`bfx-pgbackrest-backup` | unit 上限 7200 秒（`bfx-pgbackrest-backup.service:11`）；上傳 R2 |
 | 每週報告 | VM，`bfx-weekly-report`（每週一） | unit 上限 5400 秒（`bfx-weekly-report.service:25`）；研究與 ingest 步驟有自己的 `timeout`（600–1200 秒，`deploy/vm/ops/docker-compose.weekly-report.yml:76-91`），研究步驟失敗不擋報告；公開站是另一個 unit（`bfx-public-site.service:24`，上限 900 秒，build 300 秒） |
 | 研究資料回補 | VM 一次性容器 | liquidations 預設每 25 秒一個 request、429 後睡 240 秒，完整回補數小時（`backend/scripts/ingest_liquidations.py:50-53`）；deriv status 客戶端每分鐘 18 個 request（`docs/runbooks/research-one-shot-jobs.md:17-19`） |
-| 整合測試全量 | CI（`-n 4`，job 上限 30 分鐘，`.github/workflows/ci.yml:212,249`）；本機 `-n 6` | 每個 worker 一台拋棄式 PG18 |
+| 整合測試全量 | CI（`-n 4`，job 上限 30 分鐘，`.github/workflows/ci.yml:212,249`）；本機 `-n 6` | 每個 worker 一台拋棄式 Postgres（CI 的整合測試 18 與 19 各跑一次） |
 | Bitfinex 已驗證端點 | bot | 每個 key 一個 gate 排序 nonce，背景讀取 10 秒截斷（`external/bitfinex/auth_rest.py:54,460-468`）；每個觀測 cycle 有 request 上限（`modules/execution/venue_observation.py:49,313`）；送單 token bucket（`pre_trade_limits.command_rate`，`modules/execution/safety/pre_trade.py:249-250`）；同一把 key 的其他使用者會撞 nonce（`docs/runbooks/operations.md:625`） |
 | public CSV 與 proof summary | Cloudflare Pages 靜態檔（`borrowrate.pages.dev`） | 每週產生一次（CSV 每幣別約 87,600 列，`scripts/build_public_site.py`），網路流量只到 Pages、不到 VM；`_headers` 帶 `Cache-Control: public, max-age=3600` |
 | webapi 私有 API | webapi | 每個 operator 每分鐘 120 次讀、30 次寫，超過回 429（`modules/api/ratelimit.py:4-5,61-62`） |

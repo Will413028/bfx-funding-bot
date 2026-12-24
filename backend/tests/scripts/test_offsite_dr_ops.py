@@ -795,7 +795,7 @@ def test_offsite_runbook_orders_install_acceptance_restore_and_timer_enablement(
             "cd ../../..",
             "./scripts/install-pgbackrest-timers.sh",
             "./scripts/setup-pgbackrest-r2.sh",
-            "Build and validate bfx-postgres:local",
+            "Build and validate the postgres image",
             "`stanza-create`",
             "Run the isolated acceptance drill",
             "Accept only fresh measured evidence",
@@ -881,7 +881,7 @@ def test_offsite_runbook_exports_shared_secret_dir_before_preferred_wizard() -> 
     assignment = text.index('PGBACKREST_SECRET_DIR="$HOME/bfx/pgbackrest/conf.d"')
     export = text.index("export PGBACKREST_SECRET_DIR", assignment)
     wizard = text.index("./scripts/setup-pgbackrest-r2.sh")
-    section_three = text.index("### 3. Build and validate bfx-postgres:local")
+    section_three = text.index("### 3. Build and validate the postgres image")
     mount = text.index('src=$PGBACKREST_SECRET_DIR', section_three)
 
     assert assignment < export < wizard < section_three < mount

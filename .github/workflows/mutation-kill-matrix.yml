@@ -38,7 +38,7 @@ jobs:
         working-directory: backend
     env:
       BFX_DEPLOYMENT_ENV: ci
-      BFX_TEST_PG_BIN: /usr/lib/postgresql/18/bin
+      BFX_TEST_PG_BIN: /usr/lib/postgresql/19/bin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,7 +50,7 @@ jobs:
           checksum: "9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6"
           enable-cache: true
       - run: uv sync --all-groups
-      - uses: ./.github/actions/postgres-18
+      - uses: ./.github/actions/postgres
       # Inputs reach the script through the environment only; it splits PYTEST_ARGS itself.
       - name: Kill matrix
         env:

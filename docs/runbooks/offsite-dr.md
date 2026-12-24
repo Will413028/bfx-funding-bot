@@ -183,7 +183,7 @@ R2 does not supply the S3 Object Lock behavior assumed by some S3 clients.
 Treat R2 Bucket Lock as a separate retention control and leave it disabled
 until the disposable `expire` acceptance below succeeds.
 
-### 3. Build and validate bfx-postgres:local
+### 3. Build and validate the postgres image
 
 Build the pinned custom image without starting production:
 
@@ -192,7 +192,7 @@ docker compose -f docker-compose.bot.yml build postgres
 docker run --rm --user 70:70 --network none --entrypoint sh \
   --mount "type=bind,src=$PGBACKREST_SECRET_DIR,dst=/secrets,readonly" \
   --mount "type=bind,src=$(pwd)/deploy/vm/pgbackrest/pgbackrest.conf,dst=/etc/pgbackrest/pgbackrest.conf,readonly" \
-  bfx-postgres:local -ec 'test "$(id -u)" = 70; test "$(id -g)" = 70; test -r /etc/pgbackrest/pgbackrest.conf; test -r /secrets; test -x /secrets; test -r /secrets/r2.conf'
+  "bfx-postgres:$(. ./.env && echo "$BFX_PG_MAJOR")" -ec 'test "$(id -u)" = 70; test "$(id -g)" = 70; test -r /etc/pgbackrest/pgbackrest.conf; test -r /secrets; test -x /secrets; test -r /secrets/r2.conf'
 ```
 
 Require the host validator and this network-free container access check to
@@ -207,7 +207,7 @@ the secret fragment. A host checkout created under umask `077` can pass Git's
 clean-content check while its `0600` config prevents WAL recovery.
 
 The restore entrypoint requires a mount at `/var/lib/postgresql` and fixes
-PGDATA to `/var/lib/postgresql/18/docker`. It rejects symlink components,
+PGDATA to `/var/lib/postgresql/<major>/docker` (the image's own major). It rejects symlink components,
 nonempty PGDATA (including hidden files), and unrelated entries anywhere in
 that volume. It never clears an existing directory. Use a fresh generated
 volume after a failed attempt; do not restart the restore entrypoint on a
@@ -217,7 +217,7 @@ The restore command itself also runs as `postgres`: running it as root can
 leave a root-owned lock directory that prevents the subsequent PostgreSQL
 recovery process from fetching WAL in the same container.
 
-Inspect `bfx-postgres:local` and require the pinned PostgreSQL base digest,
+Inspect that image and require the pinned PostgreSQL base digest,
 pgBackRest version, and pgBackRest source SHA-256 labels. During the separately
 authorized maintenance rollout, confirm the existing PostgreSQL cluster is
 healthy and its effective command contains `archive_mode=on`,
@@ -241,7 +241,7 @@ Never print or tee raw info JSON: even an exit-zero command can contain
 endpoint/bucket diagnostics and `status.code=99`. Require exactly stanza
 `bfx`, repository key 1 with the approved cipher, and strict integer
 `status.code == 0` for both stanza and repository. Backup timestamps in the
-pinned 2.59.1 JSON are integer epoch `timestamp.start/stop`, never nested
+pinned 2.60.1 JSON are integer epoch `timestamp.start/stop`, never nested
 epoch objects; bool/float/negative/reversed values fail validation.
 
 Require real R2 success for `stanza-create`, archive `check`, full backup,
@@ -582,7 +582,11 @@ PR-D; the operator may delete them.
 bfx-deploy creates those checkouts (git worktrees of the mirror, owned by
 `ubuntu`) and points `current` at each release it deploys, so a DR change is
 tested with its own scripts before it ships and runs on schedule after it
-deploys. To re-run the test by hand, for example after changing the secrets:
+deploys. The image is the exception: the test restores on the image of the running
+production container. A release that changes the image's pins (base digest or pgBackRest
+version, `_BASE_DIGESTS`/`_IMAGE_LABELS` in `evidence.py`) therefore fails its own restore
+test until postgres runs the new image: restart postgres on it before the release deploys
+(`deploy.md`, 換 postgres 映像檔的 release). To re-run the test by hand, for example after changing the secrets:
 
 ```bash
 sudo systemctl start --no-block bfx-restore-test@current.service

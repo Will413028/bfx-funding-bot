@@ -15,9 +15,9 @@ def _scalar(server: pg_local.LocalPostgres, sql: str, dbname: str = "postgres") 
         return connection.execute(sql).fetchone()[0]
 
 
-def test_server_is_the_major_pinned_by_the_production_dockerfile(pg_server: pg_local.LocalPostgres) -> None:
+def test_server_is_a_major_pinned_by_the_production_dockerfile(pg_server: pg_local.LocalPostgres) -> None:
     major = int(_scalar(pg_server, "SHOW server_version_num")) // 10000
-    assert major == pg_local.dockerfile_pg_major() == 18
+    assert major in pg_local.dockerfile_pg_majors()
 
 
 def test_collation_is_the_builtin_c_utf8_provider_in_every_new_database(

@@ -101,6 +101,8 @@ class LedgerRequest:
     production_container: str = "bfx-postgres"
     backup_label: str | None = None
     target_time: str | None = None
+    # Default: the production container's image. A backup of the retired major names its own.
+    postgres_image: str | None = None
 
 
 @dataclass(slots=True)
@@ -436,13 +438,25 @@ class RestoreDrill:
             _failure("restore_command_failed")
         return completed
 
-    def _write_env_file(self, plan: RestoreResources, password: str) -> Path:
+    def _container_image(self, container: str) -> str:
+        return self._image_id(("docker", "inspect", "--format={{.Image}}", container))
+
+    def _image_id(self, command: tuple[str, ...]) -> str:
+        image_id = self._require_success(command).stdout.strip()
+        if _SHA256.fullmatch(image_id) is None:
+            _failure("restore_output_invalid")
+        return image_id
+
+    def _write_env_file(
+        self, plan: RestoreResources, password: str, postgres_image: str,
+    ) -> Path:
         database_url = (
             f"postgresql+asyncpg://{plan.verify_role}:{password}"
             f"@{plan.container_name}:5432/{plan.database_name}"
         )
         values = {
             "DR_PROJECT_NAME": plan.project_name,
+            "DR_DB_IMAGE": postgres_image,
             "DR_VOLUME_NAME": plan.volume_name,
             "DR_NETWORK_NAME": plan.network_name,
             "DR_EGRESS_NETWORK_NAME": plan.egress_network_name,
@@ -707,12 +721,7 @@ class RestoreDrill:
         }
 
     def _image_metadata(self, plan: RestoreResources) -> tuple[str, dict[str, str]]:
-        completed = self._require_success(
-            ("docker", "inspect", "--format={{.Image}}", plan.container_name)
-        )
-        image_id = completed.stdout.strip()
-        if _SHA256.fullmatch(image_id) is None:
-            _failure("restore_output_invalid")
+        image_id = self._container_image(plan.container_name)
         completed = self._require_success(
             ("docker", "image", "inspect", "--format={{json .Config.Labels}}", image_id)
         )
@@ -927,9 +936,14 @@ class RestoreDrill:
                 password = self._password_factory()
                 if not isinstance(password, str) or re.fullmatch(r"[A-Za-z0-9_-]{16,128}", password) is None:
                     _failure("restore_output_invalid")
-                env_path = self._write_env_file(plan, password)
                 rto_started = self._clock()
                 self._deadline = rto_started + _MAX_RTO_SECONDS
+                # A backup restores only under the major that wrote it.
+                env_path = self._write_env_file(plan, password, (
+                    self._container_image(request.production_container)
+                    if request.postgres_image is None else self._image_id(
+                        ("docker", "image", "inspect", "--format={{.Id}}", request.postgres_image))
+                ))
                 begin_timing("resource_setup")
                 verifier_image = self._require_success((
                     "docker", "image", "inspect", "--format={{.Id}}", "bfx-bot:local",
@@ -1120,6 +1134,9 @@ def _parser() -> argparse.ArgumentParser:
              "(the installed restore-test wrapper) names no mode, only --output, and accepts a "
              "fresh measured receipt with restore_test: true",
     )
+    parser.add_argument("--postgres-image", choices=("bfx-postgres:18", "bfx-postgres:19"),
+                        help="with --backup-label: the image that restores it, for a backup of "
+                             "the major production no longer runs (default: production's image)")
     parser.add_argument("--output", type=Path,
                         help="receipt path (default restore-ledger.json for --restore-test, "
                              "restore.json for the acceptance drill)")
@@ -1136,7 +1153,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--output must be an absolute path")
     production_container = args.production_container or "bfx-postgres"
     if args.restore_test:
-        if args.backup_label is not None or args.target_time is not None:
+        if (args.backup_label, args.target_time, args.postgres_image) != (None, None, None):
             parser.error("--restore-test takes only --output/--database-name/--production-container")
         return RestoreDrill(output_path=args.output or DEFAULT_LEDGER_OUTPUT_PATH).run(
             LedgerRequest(database_name=args.database_name,
@@ -1148,6 +1165,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     return RestoreDrill(output_path=args.output or DEFAULT_OUTPUT_PATH).run(LedgerRequest(
         database_name=args.database_name, production_container=production_container,
         backup_label=args.backup_label, target_time=args.target_time,
+        postgres_image=args.postgres_image,
     ))
 
 

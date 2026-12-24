@@ -8,7 +8,7 @@ is upgraded to head. Every statement the server received in that second run -- e
 ``SET lock_timeout``, the transaction, the DDL and the data checks -- goes to ``--out``
 in order, so squawk lints what production will execute.
 
-Usage (CI; PG18 binaries on BFX_TEST_PG_BIN or PATH):
+Usage (CI; PostgreSQL binaries on BFX_TEST_PG_BIN or PATH):
     cd backend
     uv run python scripts/migration_ddl.py --base-ref origin/main --out migration.sql
 
@@ -95,7 +95,7 @@ def _pg_tool(name: str) -> str:
     bin_dir = os.environ.get("BFX_TEST_PG_BIN")
     tool = str(Path(bin_dir) / name) if bin_dir else shutil.which(name)
     if tool is None or not Path(tool).is_file():
-        raise SystemExit(f"{name} not found: set BFX_TEST_PG_BIN to the PostgreSQL 18 bin directory")
+        raise SystemExit(f"{name} not found: set BFX_TEST_PG_BIN to a PostgreSQL bin directory")
     return tool
 
 

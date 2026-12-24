@@ -2,7 +2,8 @@ name: ${DR_PROJECT_NAME}
 
 services:
   restore-db:
-    image: bfx-postgres:local
+    image: ${DR_DB_IMAGE}
+    pull_policy: never
     container_name: ${DR_CONTAINER_NAME}
     entrypoint: ["/usr/local/bin/bfx-dr-restore"]
     environment:

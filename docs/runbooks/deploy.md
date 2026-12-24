@@ -129,8 +129,9 @@ volume（`docker volume ls --filter name=redisdata`）保留 30 天後再刪。
 
 `bfx` project 的工作目錄是 VM 上的 `/home/ubuntu/bfx-funding-bot` checkout（postgres 讀的 `.env.postgres.runtime` 也在這裡：只有 `POSTGRES_USER`／`POSTGRES_PASSWORD`／`POSTGRES_DB`，0600），
 不是 release checkout；只改 `postgres` 會讓 DB 重啟，所以要在約好的維護窗口做，且先停 bot。
-`bfx-postgres:local` 會被 DR 流程從 release 重建，所以 `up` 一定會 recreate postgres，
-即使 compose 沒變；只能用 `--no-deps --no-build` 指名服務。
+映像檔（`bfx-postgres:<major>`）與資料 volume 由 checkout 的 `.env`（`BFX_PG_MAJOR`、`BFX_PG_VOLUME`，不進 git）決定，
+兩者都沒有預設值，缺了 compose 就報錯。映像檔重建過時 `up` 會 recreate postgres，即使 compose 沒變；
+只能用 `--no-deps --no-build` 指名服務。換大版本見 [postgres-major-upgrade.md](postgres-major-upgrade.md)。
 
 ```bash
 cd /home/ubuntu/bfx-funding-bot
@@ -146,6 +147,13 @@ docker exec --user postgres bfx-postgres pgbackrest --stanza=bfx check          
 docker exec --user postgres bfx-postgres psql -U bfx -d bfx -Atc "CREATE EXTENSION IF NOT EXISTS pg_stat_statements; SELECT count(*) >= 0 FROM pg_stat_statements"   # t（慢查詢，operations §8）
 docker start bfx-bot && sudo systemctl start bfx-deploy.timer
 ```
+
+**換 postgres 映像檔的 release**（改到 `deploy/vm/postgres/Dockerfile` 的 base digest 或 pgBackRest 版本）
+要先換資料庫、再部署：部署前的還原測試用正式容器的映像檔，並核對新 release 釘的版本，先部署一定失敗，
+release 又帶 migration 時 bot 會停著。順序：合併前停 `bfx-deploy.timer` → `release.yml` 完成後
+checkout 拉到該 commit → `docker compose -p bfx -f docker-compose.bot.yml build postgres` →
+上面的重啟步驟（`cmp` 改比對 checkout 與該 commit，timer 先不恢復）→ `sudo systemctl start bfx-deploy.service`
+確認部署成功 → 恢復 timer。
 
 dry run 只能列出 `bfx-postgres Recreate`；出現其他服務或 orphan 容器就停下來查。`pgbackrest check`
 失敗時 bot 維持停止，先修 archive（RPO 由 `bfx-backup-check` 監看）。
