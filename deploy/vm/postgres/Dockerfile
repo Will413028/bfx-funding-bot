@@ -1,7 +1,15 @@
-FROM postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2 AS pgbackrest-build
+# Both majors build from this file until the 18 data directory is retired; the caller names
+# one (`--build-arg PG_MAJOR=18|19`). PG_MAJOR and PGDATA below come from the base image.
+ARG PG_MAJOR
+FROM postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2 AS base-18
+LABEL org.bfx.postgresql.base-digest="sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2"
+FROM postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8 AS base-19
+LABEL org.bfx.postgresql.base-digest="sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8"
 
-ARG PG_BACKREST_VERSION=2.59.1
-ARG PG_BACKREST_SHA256=1cd522afc33b8ff846ef88c55dc238717c9c8817a4f6ca7c9f64887de9c7402d
+FROM base-${PG_MAJOR} AS pgbackrest-build
+
+ARG PG_BACKREST_VERSION=2.60.1
+ARG PG_BACKREST_SHA256=c6d8190fee982f0febdd2ca5ca112f83b4b0905ef9949e9cf64a46a6cc138026
 
 RUN apk add --no-cache \
         build-base \
@@ -41,14 +49,16 @@ RUN install -D -m 0755 pgbackrest-build/src/pgbackrest /out/pgbackrest \
         | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^\//) {name = $i; sub(/^.*\//, "", name); sub(/\(.*/, "", name); if (name !~ /^ld-musl-.*\.so\.1$/) print name}}' \
         | sort -u > /out/runtime-libraries
 
-FROM postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+FROM base-${PG_MAJOR}
 
-ARG PG_BACKREST_VERSION=2.59.1
-ARG PG_BACKREST_SHA256=1cd522afc33b8ff846ef88c55dc238717c9c8817a4f6ca7c9f64887de9c7402d
+ARG PG_BACKREST_VERSION=2.60.1
+ARG PG_BACKREST_SHA256=c6d8190fee982f0febdd2ca5ca112f83b4b0905ef9949e9cf64a46a6cc138026
 
-LABEL org.bfx.postgresql.base-digest="sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2" \
-      org.bfx.pgbackrest.version="${PG_BACKREST_VERSION}" \
+LABEL org.bfx.pgbackrest.version="${PG_BACKREST_VERSION}" \
       org.bfx.pgbackrest.source-sha256="${PG_BACKREST_SHA256}"
+
+# pgbackrest.conf serves both majors: the cluster path follows the image.
+ENV PGBACKREST_PG1_PATH=${PGDATA}
 
 COPY --from=pgbackrest-build /out/pgbackrest /usr/local/bin/pgbackrest
 COPY --from=pgbackrest-build /out/runtime-libraries /tmp/pgbackrest-runtime-libraries

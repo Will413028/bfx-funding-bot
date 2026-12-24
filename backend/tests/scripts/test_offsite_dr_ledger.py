@@ -42,8 +42,8 @@ CURRENT_IMAGE = f"sha256:{'b' * 64}"  # bfx-bot:local, the running release
 CANDIDATE_IMAGE = f"sha256:{'c' * 64}"
 IMAGE_LABELS = {
     "org.bfx.postgresql.base-digest": "sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2",
-    "org.bfx.pgbackrest.version": "2.59.1",
-    "org.bfx.pgbackrest.source-sha256": "1cd522afc33b8ff846ef88c55dc238717c9c8817a4f6ca7c9f64887de9c7402d",
+    "org.bfx.pgbackrest.version": "2.60.1",
+    "org.bfx.pgbackrest.source-sha256": "c6d8190fee982f0febdd2ca5ca112f83b4b0905ef9949e9cf64a46a6cc138026",
 }
 
 

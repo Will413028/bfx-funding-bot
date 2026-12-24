@@ -12,7 +12,7 @@ Rule ownership:
   allocate_capital (deployment/sizing.py)    -> tests/modules/execution/deployment/test_sizing.py
   reconciler wiring (deployment/reconciler)  -> tests/modules/execution/deployment/test_reconciler.py
   write_basis (ledger/_internal/basis.py)    -> tests/integration/test_ledger_basis.py
-  guard and command-gate re-validation       -> integration tests (need local PostgreSQL 18)
+  guard and command-gate re-validation       -> integration tests (need local PostgreSQL)
 
 Every anchor must occur exactly once in its file: a refactor that moves or rewrites a
 rule fails the gate loudly instead of silently skipping its mutant; update the anchor.
@@ -279,7 +279,7 @@ def run(mutants: Sequence[Mutant]) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
     parser.add_argument("--include-integration", action="store_true",
-                        help="also run the integration-owned mutants (needs PostgreSQL 18)")
+                        help="also run the integration-owned mutants (needs PostgreSQL)")
     parser.add_argument("--only", help="comma-separated mutant ids, e.g. M10,M15")
     args = parser.parse_args(argv)
     selected = [m for m in MUTANTS if args.include_integration or not m.integration]

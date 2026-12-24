@@ -3,7 +3,7 @@ name: bfx
 # Infrastructure definition (PostgreSQL), NOT the application deployer.
 # The application is deployed by bfx-deploy as compose project `bfx-app`
 # (deploy/vm/docker-compose.app.yml, docs/runbooks/deploy.md). Never broad
-# `up --build`/`down`/`--remove-orphans` here. The existing PG18, its env file and
+# `up --build`/`down`/`--remove-orphans` here. The running cluster, its env file and
 # volume must remain unchanged. Redis left with the app login (9d-6).
 # The weekly-report job moved to the release-managed host tooling
 # (deploy/vm/ops/docker-compose.weekly-report.yml, bfx-weekly-report.service).
@@ -18,7 +18,11 @@ services:
     build:
       context: .
       dockerfile: deploy/vm/postgres/Dockerfile
-    image: bfx-postgres:local
+      args:
+        PG_MAJOR: ${BFX_PG_MAJOR:?set in .env beside this file}
+    # BFX_PG_MAJOR and BFX_PG_VOLUME have no default: after an upgrade a default would start
+    # the retired cluster, whose money records stop at the switch.
+    image: bfx-postgres:${BFX_PG_MAJOR:?set in .env beside this file}
     container_name: bfx-postgres
     restart: unless-stopped
     # archive-async=y forks a background archive-push that outlives its parent. With
@@ -68,4 +72,7 @@ services:
       start_period: 30s
 
 volumes:
+  # External: a wrong name fails instead of starting an empty database.
   bfx_pgdata:
+    external: true
+    name: ${BFX_PG_VOLUME:?set in .env beside this file}

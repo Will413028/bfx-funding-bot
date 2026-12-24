@@ -8,6 +8,7 @@ check themselves are in test_offsite_dr_ledger.py.
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import importlib.util
 import json
@@ -34,8 +35,8 @@ CONFIG_PATH = ROOT / "deploy/vm/pgbackrest/pgbackrest.conf"
 ABSOLUTE_COMPOSE_PATH = str(ROOT / "docker-compose.dr.yml")
 IMAGE_LABELS = {
     "org.bfx.postgresql.base-digest": "sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2",
-    "org.bfx.pgbackrest.version": "2.59.1",
-    "org.bfx.pgbackrest.source-sha256": "1cd522afc33b8ff846ef88c55dc238717c9c8817a4f6ca7c9f64887de9c7402d",
+    "org.bfx.pgbackrest.version": "2.60.1",
+    "org.bfx.pgbackrest.source-sha256": "c6d8190fee982f0febdd2ca5ca112f83b4b0905ef9949e9cf64a46a6cc138026",
 }
 
 
@@ -725,7 +726,8 @@ def test_timing_invalidation_interruption_cannot_leave_previous_green_receipt(
     assert not output.exists()
 
 
-@pytest.mark.parametrize("stage", ["create", "compose", "health", "bootstrap", "schema", "disconnect", "image", "labels", "verifier"])
+@pytest.mark.parametrize("stage", [
+    "production-image", "create", "compose", "health", "bootstrap", "schema", "disconnect", "image", "labels", "verifier"])
 def test_deadline_interrupts_blocked_commands_and_still_cleans(tmp_path: Path, stage: str) -> None:
     clock = _Clock()
     blocked = []
@@ -739,7 +741,8 @@ def test_deadline_interrupts_blocked_commands_and_still_cleans(tmp_path: Path, s
                 "bootstrap": input_text and "CREATE ROLE" in input_text,
                 "schema": input_text and "SELECT 'scope'" in input_text,
                 "disconnect": "disconnect" in command,
-                "image": "--format={{.Image}}" in command,
+                "production-image": command[-2:] == ("--format={{.Image}}", "bfx-postgres"),
+                "image": "--format={{.Image}}" in command and command[-1] != "bfx-postgres",
                 "labels": "--format={{json .Config.Labels}}" in command,
                 "verifier": _is_verifier(command),
             }[stage]
@@ -757,7 +760,7 @@ def test_deadline_interrupts_blocked_commands_and_still_cleans(tmp_path: Path, s
     assert blocked and blocked[0] is not None and 0 < blocked[0] <= 3600
     assert clock.now <= 3700
     cleanup = [(cmd, timeout) for cmd, timeout in zip(fake.commands, fake.timeouts, strict=True) if "rm" in cmd]
-    assert bool(cleanup) is (stage != "create")
+    assert bool(cleanup) is (stage not in ("production-image", "create"))
     assert all(0 < timeout <= 30 for _, timeout in cleanup)
     for cmd in fake.commands:
         if "--env-file" in cmd:
@@ -1321,6 +1324,7 @@ def test_verifier_failure_cleans_only_generated_resources_and_redacts_secrets(tm
     assert fake.env_mode == 0o600
     assert {line.partition("=")[0] for line in fake.env_text.splitlines()} == {
         "DR_PROJECT_NAME",
+        "DR_DB_IMAGE",
         "DR_VOLUME_NAME",
         "DR_NETWORK_NAME",
         "DR_EGRESS_NETWORK_NAME",
@@ -1566,3 +1570,26 @@ def test_restore_secret_preflight_requires_exact_clean_tracked_config(
         assert fake.commands == []
         report = json.loads((tmp_path / "restore.json").read_text(encoding="utf-8"))
         assert report["error_code"] == "restore_output_invalid"
+
+
+def test_the_restore_runs_on_the_image_of_the_production_container(tmp_path: Path) -> None:
+    fake = _FakeRunner(verifier=subprocess.CompletedProcess(("fake",), 0, _boot_report(), ""))
+    _drill(tmp_path, fake).run(_request(tmp_path))
+    assert ("docker", "inspect", "--format={{.Image}}", "bfx-postgres") in fake.commands
+    assert re.search(r"^DR_DB_IMAGE=sha256:[0-9a-f]{64}$", fake.env_text, re.MULTILINE)
+    compose = yaml.safe_load((ROOT / "docker-compose.dr.yml").read_text())
+    assert compose["services"]["restore-db"]["image"] == "${DR_DB_IMAGE}"
+    assert compose["services"]["restore-db"]["pull_policy"] == "never"
+
+
+def test_a_backup_of_the_retired_major_names_its_own_image(tmp_path: Path) -> None:
+    class Images(_FakeRunner):
+        def __call__(self, command, *, timeout=None, input_text=None, env=None):
+            result = super().__call__(command, timeout=timeout, input_text=input_text, env=env)
+            if command == ("docker", "image", "inspect", "--format={{.Id}}", "bfx-postgres:18"):
+                return subprocess.CompletedProcess(command, 0, f"sha256:{'8' * 64}\n", "")
+            return result
+
+    fake = Images(verifier=subprocess.CompletedProcess(("fake",), 0, _boot_report(), ""))
+    _drill(tmp_path, fake).run(dataclasses.replace(_request(tmp_path), postgres_image="bfx-postgres:18"))
+    assert f"DR_DB_IMAGE=sha256:{'8' * 64}\n" in fake.env_text

@@ -46,7 +46,7 @@ def test_refuses_unapproved_data_path_without_touching_existing_files(
 
 def run_function(body: str, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["bash", "-c", 'source "$1"; shift; ' + body, "test", str(SCRIPT), *args],
+        ["bash", "-c", 'export PG_MAJOR=18; source "$1"; shift; ' + body, "test", str(SCRIPT), *args],
         capture_output=True, text=True, check=False,
     )
 

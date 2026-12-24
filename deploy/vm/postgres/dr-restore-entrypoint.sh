@@ -17,7 +17,7 @@ validate_restore_inputs() {
 validate_empty_target() (
   local root="$1" data="$2" entry path
   [[ "$root" == /* && "$root" != / && -d "$root" ]] || fail restore_target_invalid
-  [[ "$data" == "$root/18/docker" ]] || fail restore_target_invalid
+  [[ "$data" == "$root/$PG_MAJOR/docker" ]] || fail restore_target_invalid
   path="$data"
   while [[ "$path" != / ]]; do
     [[ ! -L "$path" ]] || fail restore_target_invalid
@@ -26,9 +26,9 @@ validate_empty_target() (
   done
   shopt -s nullglob dotglob
   for entry in "$root"/*; do
-    [[ "$entry" == "$root/18" ]] || fail restore_target_not_empty
+    [[ "$entry" == "$root/$PG_MAJOR" ]] || fail restore_target_not_empty
   done
-  for entry in "$root/18"/*; do
+  for entry in "$root/$PG_MAJOR"/*; do
     [[ "$entry" == "$data" ]] || fail restore_target_not_empty
   done
   for entry in "$data"/*; do
@@ -41,8 +41,8 @@ prepare_restore_directories() {
   mkdir -p -- "$data"
   # pgBackRest can create PGDATA's parent as root:root 0700. PostgreSQL's
   # official entrypoint only chowns PGDATA, not this versioned parent.
-  chown 70:70 "$root/18" "$data"
-  chmod 0700 "$root/18" "$data"
+  chown 70:70 "$root/$PG_MAJOR" "$data"
+  chmod 0700 "$root/$PG_MAJOR" "$data"
 }
 
 check_postgres_access() {
@@ -77,7 +77,7 @@ restore_backup() {
 
 main() {
   local root=/var/lib/postgresql
-  [[ "${PGDATA:-}" == "$root/18/docker" ]] || fail restore_target_invalid
+  [[ "${PGDATA:-}" == "$root/${PG_MAJOR:-}/docker" ]] || fail restore_target_invalid
   validate_restore_inputs "${DR_VOLUME_NAME:-}" "${DR_TARGET_BACKUP_LABEL:-}" "${DR_TARGET_TIME:-}"
   mountpoint -q "$root" || fail restore_target_not_mounted
   validate_empty_target "$root" "$PGDATA"
