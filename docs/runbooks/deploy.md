@@ -148,6 +148,13 @@ docker exec --user postgres bfx-postgres psql -U bfx -d bfx -Atc "CREATE EXTENSI
 docker start bfx-bot && sudo systemctl start bfx-deploy.timer
 ```
 
+**換 postgres 映像檔的 release**（改到 `deploy/vm/postgres/Dockerfile` 的 base digest 或 pgBackRest 版本）
+要先換資料庫、再部署：部署前的還原測試用正式容器的映像檔，並核對新 release 釘的版本，先部署一定失敗，
+release 又帶 migration 時 bot 會停著。順序：合併前停 `bfx-deploy.timer` → `release.yml` 完成後
+checkout 拉到該 commit → `docker compose -p bfx -f docker-compose.bot.yml build postgres` →
+上面的重啟步驟（`cmp` 改比對 checkout 與該 commit，timer 先不恢復）→ `sudo systemctl start bfx-deploy.service`
+確認部署成功 → 恢復 timer。
+
 dry run 只能列出 `bfx-postgres Recreate`；出現其他服務或 orphan 容器就停下來查。`pgbackrest check`
 失敗時 bot 維持停止，先修 archive（RPO 由 `bfx-backup-check` 監看）。
 

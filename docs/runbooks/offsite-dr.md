@@ -583,8 +583,10 @@ bfx-deploy creates those checkouts (git worktrees of the mirror, owned by
 `ubuntu`) and points `current` at each release it deploys, so a DR change is
 tested with its own scripts before it ships and runs on schedule after it
 deploys. The image is the exception: the test restores on the image of the running
-production container, so a change under `deploy/vm/postgres/` is tested once postgres
-has been restarted on it (`deploy.md`, 套用資料服務的 compose 變更). To re-run the test by hand, for example after changing the secrets:
+production container. A release that changes the image's pins (base digest or pgBackRest
+version, `_BASE_DIGESTS`/`_IMAGE_LABELS` in `evidence.py`) therefore fails its own restore
+test until postgres runs the new image: restart postgres on it before the release deploys
+(`deploy.md`, 換 postgres 映像檔的 release). To re-run the test by hand, for example after changing the secrets:
 
 ```bash
 sudo systemctl start --no-block bfx-restore-test@current.service
