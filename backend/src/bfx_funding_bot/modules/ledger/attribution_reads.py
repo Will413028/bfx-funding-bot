@@ -99,6 +99,15 @@ async def journal_offer_cells(
     )
 
 
+async def lent_symbols(session: AsyncSession, scope: Scope) -> frozenset[str]:
+    """Every symbol the scope has had a credit or loan in, as far as the mirror knows."""
+    return frozenset(await session.scalars(
+        select(VenueCreditMirrorRow.symbol)
+        .where(VenueCreditMirrorRow.exchange_account_id == scope.exchange_account_id)
+        .distinct()
+    ))
+
+
 async def mirror_credits(session: AsyncSession, scope: Scope) -> tuple[MirrorCredit, ...]:
     """Every credit and loan the ledger mirror knows for the scope (open and ended)."""
     rows = await session.execute(
