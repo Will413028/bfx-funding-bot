@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bfx_funding_bot.external.bitfinex.auth_rest import InterestPayment
 from bfx_funding_bot.modules.execution.protocols import AccountContext
+from bfx_funding_bot.modules.live_validation.sync_symbols import symbols_to_sync
 from bfx_funding_bot.modules.live_validation.tables import FundingInterestPaymentRow
 
 log = logging.getLogger(__name__)
@@ -64,7 +65,7 @@ class InterestLedgerSync:
         ctx: AccountContext,
         session_factory: async_sessionmaker[AsyncSession],
         exchange_account_id: UUID,
-        currencies: Sequence[str],
+        symbols: Sequence[str],
         interval_s: int = DEFAULT_INTERVAL_S,
         clock: Callable[[], int] | None = None,
     ) -> None:
@@ -72,19 +73,20 @@ class InterestLedgerSync:
         self._ctx = ctx
         self._sf = session_factory
         self._account = exchange_account_id
-        self._currencies = tuple(currencies)
+        self._symbols = tuple(symbols)
         self._interval_s = interval_s
         self._clock = clock or (lambda: int(time.time() * 1000))
 
     async def tick(self) -> None:
         """Sync every currency once. Never raises."""
-        for currency in self._currencies:
+        for symbol in await symbols_to_sync(self._sf, self._account, self._symbols):
             try:
+                currency = funding_currency(symbol)
                 inserted = await self._sync(currency)
                 if inserted:
                     log.info("interest_ledger_synced currency=%s inserted=%d", currency, inserted)
             except Exception:
-                log.exception("interest_ledger_sync_failed currency=%s (fail-open)", currency)
+                log.exception("interest_ledger_sync_failed symbol=%s (fail-open)", symbol)
 
     async def _sync(self, currency: str) -> int:
         now = self._clock()
@@ -121,8 +123,8 @@ class InterestLedgerSync:
 
     async def run(self, stop_event: asyncio.Event) -> None:
         """Daemon sub-task loop: tick immediately, then every interval_s."""
-        log.info("interest_ledger_sync_started currencies=%s interval_s=%d",
-                 ",".join(self._currencies), self._interval_s)
+        log.info("interest_ledger_sync_started symbols=%s interval_s=%d",
+                 ",".join(self._symbols), self._interval_s)
         while not stop_event.is_set():
             await self.tick()
             try:
