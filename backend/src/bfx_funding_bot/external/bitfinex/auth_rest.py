@@ -591,10 +591,8 @@ class BitfinexAuthREST:
     ) -> CoveredHistory[CreditObservation]:
         """Per-symbol ended credits, paged and filtered by MTS_UPDATE.
 
-        No vanished-id retention here (unlike offers): no verdict depends on a credit
-        ending outside the window. A P credit that closes is a decrease, which
-        conservation ignores (conservation.py), and one opened and closed inside the
-        interval has mts_create >= start. A closed credit has MTS_UPDATE == MTS_CREATE
+        No vanished-id retention here (unlike offers): no verdict reads a credit's end
+        (conservation explains lending by trades). A closed credit has MTS_UPDATE == MTS_CREATE
         (credit 466642176, 2026-09-27; see the comment on the credit parser), so the
         update filter is not a close-time filter either way.
         """

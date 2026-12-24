@@ -13,13 +13,12 @@ places only, both unavoidable and both widened by the venue clock tolerance:
   two sums. The lower bound is checked only when C's trades window reaches back
   to P's finish, the upper only when it reaches back to P's start.
 
-* a lending that opened and closed inside the interval is in neither P's nor C's active
-  credits; C's credit history names it. It counts, at its amount, when P did not have it
-  (by id) and it opened after P's query start less the tolerance (its closing
-  time when the opening is unknown): in doubt it counts, so a mismatch trips rather than
-  hides. Loans count like credits: the venue's "funding loans" are funds this account
-  has provided that are not in use, "credits" those in use; both are lending (and a loan
-  becoming credits keeps its (period, opening) key).
+Lending is checked against C's trades by credit key, whatever their age: a trade P already
+knew explains no growth, because its key's amount in P is the same allowance.
+
+Loans count like credits: the venue's "funding loans" are funds this account has provided
+that are not in use, "credits" those in use; both are lending (and a loan becoming credits
+keeps its (period, opening) key).
 
 Own or foreign: an offer is foreign only when no attempt names it and it is not a
 member of an unresolved quarantine (a quarantine member is not known to be
@@ -49,7 +48,6 @@ from bfx_funding_bot.modules.ledger.tables import (
     AcceptedCapitalBasisCreditRow,
     AcceptedCapitalBasisRow,
     AcceptedCapitalBasisSymbolRow,
-    LedgerObservationCreditHistoryRow,
     LedgerObservationCreditRow,
     LedgerObservationOfferHistoryRow,
     LedgerObservationOfferRow,
@@ -74,25 +72,35 @@ class OfferEndOutcome:
     filled: Decimal | None
 
 
+def _lending_key(period_days: int, opened_ms: int) -> str:
+    return f"{period_days}|{opened_ms}"
+
+
 def credit_key(
     source_kind: str, venue_credit_id: str, period_days: int | None, mts_opening: int | None
 ) -> str:
     """One lending: the venue keeps (period, opening) when it turns a loan into credits
     or splits and merges them, and changes the ids; without them the id is all there is."""
     if period_days is not None and mts_opening is not None:
-        return f"{period_days}|{mts_opening}"
+        return _lending_key(period_days, mts_opening)
     return f"id|{source_kind}|{venue_credit_id}"
 
 
 def _credits(
-    rows: Sequence[AcceptedCapitalBasisCreditRow]
-    | Sequence[LedgerObservationCreditRow]
-    | Sequence[LedgerObservationCreditHistoryRow],
+    rows: Sequence[AcceptedCapitalBasisCreditRow] | Sequence[LedgerObservationCreditRow],
 ) -> dict[str, dict[str, Decimal]]:
     by_symbol: dict[str, dict[str, Decimal]] = defaultdict(dict)
     for row in rows:
         key = credit_key(row.source_kind, row.venue_credit_id, row.period_days, row.mts_opening)
         by_symbol[row.symbol][key] = by_symbol[row.symbol].get(key, ZERO) + row.amount
+    return by_symbol
+
+
+def _traded(rows: Sequence[LedgerObservationTradeRow]) -> dict[str, dict[str, Decimal]]:
+    """What the trades filled per symbol and credit key: a lending opens at its trade's time."""
+    by_symbol: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
+    for row in rows:
+        by_symbol[row.symbol][_lending_key(row.period_days, row.mts_create)] += row.amount
     return by_symbol
 
 
@@ -106,7 +114,6 @@ async def symbol_verdicts(  # noqa: C901, PLR0912, PLR0913, PLR0915
     previous_credits: Sequence[AcceptedCapitalBasisCreditRow],
     offers: Sequence[LedgerObservationOfferRow],
     credits: Sequence[LedgerObservationCreditRow],
-    credit_history: Sequence[LedgerObservationCreditHistoryRow],
     terminal: Mapping[str, LedgerObservationOfferHistoryRow],
     trades: Sequence[LedgerObservationTradeRow],
     provenance: Mapping[str, set[UUID]],
@@ -115,7 +122,7 @@ async def symbol_verdicts(  # noqa: C901, PLR0912, PLR0913, PLR0915
 ) -> tuple[dict[str, ConservationVerdict], list[OfferEndOutcome]]:
     """Each wallet symbol's verdict; a symbol without a row in P is a baseline."""
     if previous is None:
-        return {name: conservation_verdict(None, {}, []) for name in symbols}, []
+        return {name: conservation_verdict(None, {}, {}, []) for name in symbols}, []
     prior_symbols = set(
         await session.scalars(
             select(AcceptedCapitalBasisSymbolRow.symbol).where(
@@ -186,11 +193,15 @@ async def symbol_verdicts(  # noqa: C901, PLR0912, PLR0913, PLR0915
         elif offer_id in ended:
             symbol, original = ended[offer_id].symbol, ended[offer_id].amount_original
             remaining = ended[offer_id].amount_remaining
+        elif offer_id not in before:
+            # Placed and filled since P, its terminal row not listed yet: the trades are the fill.
+            symbol = trade_symbol[offer_id]
+            original, remaining = certain[offer_id], ZERO
         else:
-            # Gone without a trace in the history, or known only by a trade: its end is unknown.
-            symbol = before[offer_id].symbol if offer_id in before else trade_symbol[offer_id]
+            # Gone without a trace in the history: its end is unknown.
+            symbol = before[offer_id].symbol
             original, remaining = None, None
-            if offer_id in unconfirmed_ends and offer_id in before:
+            if offer_id in unconfirmed_ends:
                 # The venue still cannot date this end after the port's grace. Absence is not
                 # a terminal row, so the fill is only what this observation's funding trades
                 # of the offer id say, and only when they can say it exactly: the trades
@@ -216,34 +227,12 @@ async def symbol_verdicts(  # noqa: C901, PLR0912, PLR0913, PLR0915
 
     prior = _credits(previous_credits)
     current = _credits(credits)
-    # A lending opened and closed inside the interval is in neither P's nor C's active
-    # credits, but its fill counts: C's credit history names it. A history credit that P
-    # already had (a P lending that closed is a decrease) or that is still active in C (one
-    # credit in both lists) is not it; only the others are, if they can have opened after P
-    # began. Per lending key the new amount is the larger of the active increase and the
-    # history amount: a loan turning into credits shows both for one lending.
-    prior_ids = {(row.source_kind, row.venue_credit_id) for row in previous_credits}
-    active_ids = {(row.source_kind, row.venue_credit_id) for row in credits}
-    closed_new: dict[str, dict[str, Decimal]] = defaultdict(dict)
-    for row in credit_history:
-        ident = (row.source_kind, row.venue_credit_id)
-        if ident in prior_ids or ident in active_ids:
-            continue
-        anchor = row.mts_opening if row.mts_opening is not None else row.occurred_at_ms
-        if anchor > possible_after:
-            key = credit_key(row.source_kind, row.venue_credit_id, row.period_days, row.mts_opening)
-            closed_new[row.symbol][key] = closed_new[row.symbol].get(key, ZERO) + row.amount
-    for symbol, by_key in closed_new.items():
-        merged = current.setdefault(symbol, {})
-        before_amounts = prior.get(symbol, {})
-        for key, amount in by_key.items():
-            base = before_amounts.get(key, ZERO)
-            increase = max(ZERO, merged.get(key, ZERO) - base)
-            merged[key] = base + max(increase, amount)
+    traded = _traded(trades)
     verdicts = {
         name: conservation_verdict(
             prior.get(name, {}) if name in prior_symbols else None,
             current.get(name, {}),
+            traded.get(name, {}),
             fills.get(name, []),
         )
         for name in symbols
