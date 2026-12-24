@@ -455,7 +455,7 @@ async def test_an_offer_presumed_ended_that_reappears_is_fail_closed_and_converg
 def _vanished(*, trades: tuple[Any, ...] = (), credit: str | None = None, ends: tuple[str, ...] = ("web",),
               start: int | None = None) -> Any:
     observation = _observation(
-        "900", credits=(cons.loan("c1", credit),) if credit else (), trades=trades)
+        "900", credits=(cons.loan("c1", credit, trades[0].mts_create),) if credit else (), trades=trades)
     if start is not None:
         observation = replace(observation, coverage=replace(
             observation.coverage, trades_requested_start_ms=start))

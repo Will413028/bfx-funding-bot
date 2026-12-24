@@ -159,7 +159,8 @@ container（見 §7）：停下的 bot 不會掛新單，但也不會撤單。
 | 3 | `unclassifiable_commitment`、`offer_amount_mismatch`、`identity_conflict`、`venue_lent_above_ledger`、`command_rate_exceeded` | `HALTED/auto`，之後 planner 每一輪按 id 撤**受管** offer 直到沒有（外來 offer 不碰）；停滿 15 分鐘且連續 3 個乾淨 snapshot 後自動恢復（`ACTIVE/auto`），24 小時內最多 2 次 | 收到 `auto_resume_limit_reached` 或停機一直沒解除時：查清原因後以 CLI 恢復（§3）；受管 offer 撤了 30 分鐘還在時收到 `stopped_offers_standing` |
 | 4 | 外來 offer（`foreign_exposure`）、外來 offer 成交造成的借出（`foreign_lending`）、NAV 下降（`nav_drop`） | 只告警 | 確認是不是你自己的操作 |
 
-- **不會**觸發任何反應：借款到期造成 lent 減少、reconcile 補回 WS 漏掉的成交或撤單。
+- **不會**觸發任何反應：借款到期造成 lent 減少、reconcile 補回 WS 漏掉的成交或撤單、有成交但看不到借款（通常是兩次讀取之間
+  就還款；差額記在 basis 的 `lent_unexplained`，負值。錢若真的少了，由 `nav_drop` 告警）。
 - writer lock 遺失不是交易決策：bot 直接退出、container 重啟（Telegram 收到 `daemon_fatal`）。重啟後若鎖仍被
   另一個 writer 持有，開機以 exit 75 退出，由 restart policy 反覆重啟再試，直到鎖釋放；開機不會在 process
   內等鎖。
@@ -440,8 +441,8 @@ bot 發出的每個事件都登錄在 `observability/alerts.py` 的 `ALERT_EVENT
 <a id="alert-foreign_lending"></a>
 #### `foreign_lending`（warning）
 
-- 代表：被接受的 basis 判定某幣別的新增借出無法用 bot 的成交解釋，但可以用該期間成交的外來 offer 涵蓋（超過 0.01）；`detail` 附 `lent_unexplained` 與 `foreign_executed`。每個 basis 只判一次。
-- 系統會做：只告警（§4 第 4 級），不停機。外來 offer 涵蓋不了的部分會變成 `venue_lent_above_ledger` 而停機，不是這則。
+- 代表：被接受的 basis 之間，外來 offer 成交超過 0.01，而且借出都有成交紀錄可以解釋；`detail` 附 `lent_unexplained` 與 `foreign_executed`。每個 basis 只判一次。
+- 系統會做：只告警（§4 第 4 級），不停機。沒有成交紀錄可以解釋的借出會變成 `venue_lent_above_ledger` 而停機，不是這則。
 - operator 判斷：同 `foreign_exposure`：確認是不是你自己的操作或自動續借；都不是的話走 kill（§3）並更換 key。
 
 <a id="alert-venue_offers_may_remain"></a>

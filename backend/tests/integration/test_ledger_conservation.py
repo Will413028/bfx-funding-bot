@@ -5,26 +5,23 @@ is read back through the facade and, for ``unexplained_lending``, through the ca
 
 Mutations (apply one at a time, run this file, revert):
 
-* count credit decreases as lending (``max(0, ...)`` in ``conservation.new_lending``):
+* let a repaid lending offset another (``max(zero, ...)`` in ``unexplained_lending``):
   ``loan_end_plus_unexplained_credit``.
 * use the offer's original amount instead of P's remaining for an offer present in P (in
   ``conservation_facts``: ``start_remaining``): ``foreign_active_in_previous_partly_filled_before``.
-* drop the terminal-history fills (``ended``): ``foreign_ended_new``, ``own_ended_new``.
+* drop the terminal-history fills (``ended``): ``foreign_ended_new``, ``foreign_ended_in_previous``.
 * classify a foreign fill as own (``foreign = ...``): ``foreign_active_new_partially_filled``.
-* treat a negative unexplained as conserved (``abs(unexplained)``): ``fill_without_credit``.
+* halt on a fill no lending shows: ``fill_without_credit``, ``lent_and_repaid_between_two_reads``.
+* key the trades by symbol only (``_traded``): ``unseen_repaid_fill_does_not_hide_other_lending``,
+  ``existing_lending_grows``.
+* count only ``certain`` trades for it (``unlisted``):
+  ``foreign_trade_right_after_the_previous_read``.
+* call an offer known only by its trade a conflict: ``offer_known_only_by_its_trade``.
 * ignore a trades/remaining disagreement (``disagree``): ``trades_exceed_the_remaining_fill``,
   ``remaining_fill_without_trades``.
 * a quarantine member counted foreign (``held``): ``test_quarantine_member_is_not_called_foreign``.
 * the capital read ignores ``unexplained_lending`` (``_symbol_block``):
   ``test_unexplained_lending_blocks_the_capital_read_until_the_next_basis``.
-* drop the credit-history lendings (``for row in credit_history``):
-  ``opened_and_closed_inside_the_interval_with_its_fill``.
-* count a P lending found in the history as new (the ``prior`` skip):
-  ``previous_credit_that_closes_is_never_lending``.
-* count a lending in both active and history twice (``base + max(increase, amount)`` -> sum):
-  ``credit_in_both_active_and_history_counts_once``, ``loan_turned_into_credits_counts_once``.
-* ignore the opening boundary (``anchor > possible_after``):
-  ``lending_closed_before_the_previous_query_is_old``.
 Pure-function mutations: ``tests/modules/ledger/test_conservation.py``; the trigger mapping:
 ``tests/modules/execution/safety/test_protection.py``.
 """
@@ -376,6 +373,100 @@ async def vanished_offer_without_history(ledger: Any) -> None:
     await accept(ledger, _observation("1000"), at=1000)
 
 
+async def lent_and_repaid_between_two_reads(ledger: Any) -> None:
+    """Incident 2026-12-12: a loan lived seconds; the venue's credit history does not show it yet."""
+    await accept(ledger, _observation("1000"), at=10)
+    await ledger.attempt("100", venue_offer_id="mine")
+    await accept(ledger, _observation("900", offers=(_offer("mine", "100"),)), at=500)
+    await accept(
+        ledger,
+        _observation(
+            "1000",
+            history=(ended("mine", "100", "0", 1500),),
+            trades=(_trade("mine", "100"),),
+        ),
+        at=1000,
+    )
+
+
+async def unseen_repaid_fill_does_not_hide_other_lending(ledger: Any) -> None:
+    """A fill whose loan is gone and an equal credit no trade explains must not cancel out."""
+    await accept(ledger, _observation("900", offers=(_offer("web", "100"),)), at=10)
+    await accept(
+        ledger,
+        _observation(
+            "900",
+            credits=(loan("c2", "100", 101_200),),
+            history=(ended("web", "100", "0", 1500),),
+            trades=(_trade("web", "100"),),
+        ),
+        at=1000,
+    )
+
+
+async def offer_known_only_by_its_trade(ledger: Any) -> None:
+    """Placed and filled between two reads while its terminal row is still missing."""
+    await accept(ledger, _observation("1000"), at=20_000)
+    await ledger.attempt("100", venue_offer_id="mine")
+    await accept(
+        ledger,
+        _observation("900", credits=(loan("c1", "100"),), trades=(_trade("mine", "100"),)),
+        at=30_000,
+    )
+
+
+async def foreign_trade_right_after_the_previous_read(ledger: Any) -> None:
+    """Filled within the clock tolerance of P's read, its terminal row missing: still foreign."""
+    await accept(ledger, _observation("1000"), at=99_000)
+    await accept(
+        ledger,
+        _observation("900", credits=(loan("c1", "100"),), trades=(_trade("web", "100"),)),
+        at=130_000,
+    )
+
+
+async def trade_around_the_previous_read_it_already_knew(ledger: Any) -> None:
+    """The same trade, but P already had its lending: not a new fill."""
+    await accept(ledger, _observation("900", credits=(loan("c1", "100"),)), at=99_000)
+    await accept(
+        ledger,
+        _observation("900", credits=(loan("c1", "100"),), trades=(_trade("web", "100"),)),
+        at=130_000,
+    )
+
+
+async def existing_lending_grows(ledger: Any) -> None:
+    """An offer filled 50, but the growth is on a lending no trade of this window opened."""
+    await accept(
+        ledger,
+        _observation(
+            "900", offers=(_offer("web", "50"),), credits=(loan("c0", "100", 100_000),)
+        ),
+        at=10,
+    )
+    await accept(
+        ledger,
+        _observation(
+            "850",
+            credits=(loan("c0", "150", 100_000),),
+            history=(ended("web", "50", "0", 1500),),
+            trades=(_trade("web", "50"),),
+        ),
+        at=1000,
+    )
+
+
+async def lending_seen_one_read_after_its_fill(ledger: Any) -> None:
+    """The fill was read in the previous interval; its credit appears now, its trade still listed."""
+    await accept(ledger, _observation("900", offers=(_offer("web", "100"),)), at=100_000)
+    filled = {
+        "history": (ended("web", "100", "0", 101_500),),
+        "trades": (_trade("web", "100"),),
+    }
+    await accept(ledger, _observation("900", **filled), at=110_000)
+    await accept(ledger, _observation("900", credits=(loan("c1", "100"),), **filled), at=120_000)
+
+
 def closed(venue_id: str, amount: str, occurred: int, **kwargs: Any) -> Any:
     return CreditHistory(_credit(venue_id, amount, **kwargs), "closed", occurred)
 
@@ -395,52 +486,11 @@ async def opened_and_closed_inside_the_interval_with_its_fill(ledger: Any) -> No
     )
 
 
-async def opened_and_closed_inside_the_interval_without_a_fill(ledger: Any) -> None:
-    await accept(ledger, _observation("1000"), at=10)
-    await accept(
-        ledger,
-        _observation("1000", credit_history=(closed("c1", "100", 1600, opening=101_100),)),
-        at=1000,
-    )
-
-
-async def credit_in_both_active_and_history_counts_once(ledger: Any) -> None:
-    await accept(ledger, _observation("1000"), at=10)
-    await ledger.attempt("100", venue_offer_id="mine")
-    await accept(
-        ledger,
-        _observation(
-            "900",
-            credits=(loan("c1", "100"),),
-            history=(ended("mine", "100", "0", 1500),),
-            trades=(_trade("mine", "100"),),
-            credit_history=(closed("c1", "100", 1600, opening=101_100),),
-        ),
-        at=1000,
-    )
-
-
 async def previous_credit_that_closes_is_never_lending(ledger: Any) -> None:
     await accept(ledger, _observation("900", credits=(loan("c0", "100", 100_000),)), at=10)
     await accept(
         ledger,
         _observation("1000", credit_history=(closed("c0", "100", 1600, opening=100_000),)),
-        at=1000,
-    )
-
-
-async def loan_opened_and_closed_inside_the_interval_with_its_fill(ledger: Any) -> None:
-    """Funding loans are funds this account provided (not in use yet): lending like credits."""
-    await accept(ledger, _observation("1000"), at=10)
-    await ledger.attempt("100", venue_offer_id="mine")
-    await accept(
-        ledger,
-        _observation(
-            "1000",
-            history=(ended("mine", "100", "0", 1500),),
-            trades=(_trade("mine", "100"),),
-            credit_history=(closed("l1", "100", 1600, opening=101_100, kind="loan"),),
-        ),
         at=1000,
     )
 
@@ -462,16 +512,6 @@ async def loan_turned_into_credits_counts_once(ledger: Any) -> None:
     )
 
 
-async def lending_closed_before_the_previous_query_is_old(ledger: Any) -> None:
-    """Closed before P began (and so before the interval): in the history window, not new."""
-    await accept(ledger, _observation("1000"), at=20_000)
-    await accept(
-        ledger,
-        _observation("1000", credit_history=(closed("c9", "100", 9000, opening=5000),)),
-        at=30_000,
-    )
-
-
 MATRIX = {
     func.__name__: (func, *expected)
     for func, expected in (
@@ -489,24 +529,27 @@ MATRIX = {
         (own_ended_in_previous, ("conserved", "0", "0", 0)),
         (cancel_plus_unexplained_credit, ("unexplained_lending", "50", "0", 0)),
         (loan_end_plus_unexplained_credit, ("unexplained_lending", "70", "0", 0)),
-        (fill_without_credit, ("unexplained_lending", "-60", "60", 0)),
+        (fill_without_credit, ("foreign_lending", "-60", "60", 0)),
+        (lent_and_repaid_between_two_reads, ("conserved", "-100", "0", 0)),
+        (
+            unseen_repaid_fill_does_not_hide_other_lending,
+            ("unexplained_lending", "100", "100", 0),
+        ),
+        (offer_known_only_by_its_trade, ("conserved", "0", "0", 0)),
+        (foreign_trade_right_after_the_previous_read, ("foreign_lending", "0", "100", 0)),
+        (trade_around_the_previous_read_it_already_knew, ("conserved", "0", "0", 0)),
+        (existing_lending_grows, ("unexplained_lending", "50", "50", 0)),
+        (lending_seen_one_read_after_its_fill, ("conserved", "100", "0", 0)),
         (lent_rise_with_no_offer_movement, ("unexplained_lending", "60", "0", 0)),
         (lent_rise_beside_a_resting_foreign_offer, ("unexplained_lending", "60", "0", 0)),
         (credit_split_by_the_venue, ("conserved", "0", "0", 0)),
         (credit_merge_by_the_venue, ("conserved", "0", "0", 0)),
         (split_plus_extra_lending, ("unexplained_lending", "20", "0", 0)),
-        (opened_and_closed_inside_the_interval_with_its_fill, ("conserved", "0", "0", 0)),
-        (
-            opened_and_closed_inside_the_interval_without_a_fill,
-            ("unexplained_lending", "100", "0", 0),
-        ),
-        (credit_in_both_active_and_history_counts_once, ("conserved", "0", "0", 0)),
+        (opened_and_closed_inside_the_interval_with_its_fill, ("conserved", "-100", "0", 0)),
         (previous_credit_that_closes_is_never_lending, ("conserved", "0", "0", 0)),
-        (loan_opened_and_closed_inside_the_interval_with_its_fill, ("conserved", "0", "0", 0)),
         (loan_turned_into_credits_counts_once, ("conserved", "0", "0", 0)),
-        (lending_closed_before_the_previous_query_is_old, ("conserved", "0", "0", 0)),
-        # A conflicting fill is left out of the sums, so its credit stays unexplained too.
-        (trades_exceed_the_remaining_fill, ("unexplained_lending", "30", "0", 1)),
+        # The trade explains the credit; the offer contradicts the trade.
+        (trades_exceed_the_remaining_fill, ("unexplained_lending", "0", "0", 1)),
         (remaining_fill_without_trades, ("unexplained_lending", "60", "0", 1)),
         (vanished_offer_without_history, ("unexplained_lending", "0", "0", 1)),
     )
@@ -547,7 +590,7 @@ async def test_quarantine_member_is_not_called_foreign(book) -> None:  # noqa: F
             "800",
             credits=(loan("c1", "100"), loan("c2", "100", 101_200)),
             history=(ghost,),
-            trades=(_trade("ghost", "100"),),
+            trades=(_trade("ghost", "100", mts_create=101_200),),
         ),
         at=2000,
     )
@@ -576,12 +619,10 @@ async def test_unexplained_lending_blocks_the_capital_read_until_the_next_basis(
 
 
 @pytest.mark.asyncio
-async def test_fills_without_lending_block_the_capital_read(book) -> None:  # noqa: F811
+async def test_a_loan_repaid_before_it_was_seen_keeps_the_capital_read_available(book) -> None:  # noqa: F811
     await book.policy("fUST")
-    await fill_without_credit(book)
-    blocked = (await book.read(now=1100)).result
-    assert isinstance(blocked, Blocked) and blocked.reason == "venue_lent_above_ledger"
-    assert dict(blocked.evidence)["lent_unexplained"] == "-60"
+    await lent_and_repaid_between_two_reads(book)
+    assert isinstance((await book.read(now=1100)).result, Available)
 
 
 @pytest.mark.asyncio

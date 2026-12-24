@@ -154,7 +154,7 @@ def _credit(
     )
 
 
-def _trade(offer_id: str, amount: str, *, mts_create: int = 101_150) -> Trade:
+def _trade(offer_id: str, amount: str, *, mts_create: int = 101_100) -> Trade:
     return Trade(next(_IDS), "fUST", offer_id, Decimal(amount), Decimal("0.0001"), 2, mts_create)
 
 

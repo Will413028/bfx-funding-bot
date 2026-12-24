@@ -279,7 +279,7 @@ query → 它的 observation → 它的 basis（不以時間挑 basis；最新 q
 
 讀取能只看尾端，是因為歷史判斷在 **acceptance** 就做完並存在 basis：每筆被考慮的 attempt 的分類
 （`reflected`／`settled`／`quarantined`／`unresolved`，`accepted_capital_basis_attempt`）、
-每 symbol 的 conservation verdict，以及無法歸屬的事實（每 symbol 的 `block`，綁不到 symbol 的進
+每 symbol 的 conservation verdict（借款由 funding trades 解釋，見 `ledger/conservation.py`），以及無法歸屬的事實（每 symbol 的 `block`，綁不到 symbol 的進
 `scope_block`）。acceptance 遇到這類事實時**記錄 block 而非拒絕觀測**，讀取以同一個原因 fail closed；
 拒絕記錄觀測會連帶擋掉「解開該狀態所需的觀測」，會死鎖自己的復原。
 
