@@ -4,7 +4,7 @@ Numbers are the live account's payouts of 2026-09-23..27 (read 2026-09-27).
 """
 import json
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -26,6 +26,8 @@ from bfx_funding_bot.external.bitfinex.auth_rest import (
 )
 from bfx_funding_bot.external.bitfinex.errors import BitfinexShapeError
 from bfx_funding_bot.external.bitfinex.nonce import AuthRequestGate
+from bfx_funding_bot.modules.ledger.tables import VenueCreditMirrorRow
+from bfx_funding_bot.modules.live_validation import sync_symbols
 from bfx_funding_bot.modules.live_validation.interest_ledger import (
     MS_PER_DAY,
     InterestLedgerSync,
@@ -100,9 +102,11 @@ class _FakeRest:
     def __init__(self, result: list[InterestPayment] | Exception) -> None:
         self.result = result
         self.windows: list[tuple[int, int]] = []
+        self.currencies: list[str] = []
 
     async def get_interest_payments(self, *, ctx, currency, start_ms, end_ms):  # type: ignore[no-untyped-def]
         self.windows.append((start_ms, end_ms))
+        self.currencies.append(currency)
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
@@ -111,7 +115,7 @@ class _FakeRest:
 def _sync(rest: _FakeRest, sf: async_sessionmaker, now: int) -> InterestLedgerSync:
     return InterestLedgerSync(
         rest=rest, ctx=_Ctx(), session_factory=sf,  # type: ignore[arg-type]
-        exchange_account_id=ACCOUNT, currencies=["UST"], clock=lambda: now,
+        exchange_account_id=ACCOUNT, symbols=["fUST"], clock=lambda: now,
     )
 
 
@@ -174,3 +178,29 @@ async def test_sync_keeps_only_funding_wallet_payouts(sf) -> None:
     async with sf() as session:
         rows = (await session.scalars(select(FundingInterestPaymentRow))).all()
     assert [r.ledger_id for r in rows] == [10578187002]
+
+
+@pytest.mark.asyncio
+async def test_sync_covers_a_lent_currency_that_left_the_cells(sf) -> None:
+    """Interest is still paid on a credit whose currency was removed from the cells."""
+    async with sf() as session:
+        session.add_all(VenueCreditMirrorRow(
+            exchange_account_id=account, venue_credit_id="1", source_kind="credit", symbol=symbol,
+            amount=Decimal("150"), status="active", last_accepted_observation_id=uuid4(),
+            present_in_latest_accepted_snapshot=True,
+        ) for account, symbol in ((ACCOUNT, "fUSD"), (uuid4(), "fEUR")))
+        await session.commit()
+    rest = _FakeRest([])
+    await _sync(rest, sf, 1790500000000).tick()
+    assert rest.currencies == ["USD", "UST"]  # not another account's EUR
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_mirror_still_syncs_the_configured_symbols(sf, monkeypatch) -> None:
+    async def unreadable(*_: object) -> frozenset[str]:
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(sync_symbols, "lent_symbols", unreadable)
+    rest = _FakeRest([])
+    await _sync(rest, sf, 1790500000000).tick()
+    assert rest.currencies == ["UST"]
