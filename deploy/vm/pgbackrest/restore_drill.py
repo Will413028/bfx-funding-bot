@@ -436,13 +436,24 @@ class RestoreDrill:
             _failure("restore_command_failed")
         return completed
 
-    def _write_env_file(self, plan: RestoreResources, password: str) -> Path:
+    def _container_image(self, container: str) -> str:
+        image_id = self._require_success(
+            ("docker", "inspect", "--format={{.Image}}", container)
+        ).stdout.strip()
+        if _SHA256.fullmatch(image_id) is None:
+            _failure("restore_output_invalid")
+        return image_id
+
+    def _write_env_file(
+        self, plan: RestoreResources, password: str, postgres_image: str,
+    ) -> Path:
         database_url = (
             f"postgresql+asyncpg://{plan.verify_role}:{password}"
             f"@{plan.container_name}:5432/{plan.database_name}"
         )
         values = {
             "DR_PROJECT_NAME": plan.project_name,
+            "DR_DB_IMAGE": postgres_image,
             "DR_VOLUME_NAME": plan.volume_name,
             "DR_NETWORK_NAME": plan.network_name,
             "DR_EGRESS_NETWORK_NAME": plan.egress_network_name,
@@ -707,12 +718,7 @@ class RestoreDrill:
         }
 
     def _image_metadata(self, plan: RestoreResources) -> tuple[str, dict[str, str]]:
-        completed = self._require_success(
-            ("docker", "inspect", "--format={{.Image}}", plan.container_name)
-        )
-        image_id = completed.stdout.strip()
-        if _SHA256.fullmatch(image_id) is None:
-            _failure("restore_output_invalid")
+        image_id = self._container_image(plan.container_name)
         completed = self._require_success(
             ("docker", "image", "inspect", "--format={{json .Config.Labels}}", image_id)
         )
@@ -927,9 +933,11 @@ class RestoreDrill:
                 password = self._password_factory()
                 if not isinstance(password, str) or re.fullmatch(r"[A-Za-z0-9_-]{16,128}", password) is None:
                     _failure("restore_output_invalid")
-                env_path = self._write_env_file(plan, password)
                 rto_started = self._clock()
                 self._deadline = rto_started + _MAX_RTO_SECONDS
+                # Production's own image: a backup restores only under the major that wrote it.
+                env_path = self._write_env_file(
+                    plan, password, self._container_image(request.production_container))
                 begin_timing("resource_setup")
                 verifier_image = self._require_success((
                     "docker", "image", "inspect", "--format={{.Id}}", "bfx-bot:local",

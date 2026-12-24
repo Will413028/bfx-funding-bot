@@ -129,8 +129,9 @@ volume（`docker volume ls --filter name=redisdata`）保留 30 天後再刪。
 
 `bfx` project 的工作目錄是 VM 上的 `/home/ubuntu/bfx-funding-bot` checkout（postgres 讀的 `.env.postgres.runtime` 也在這裡：只有 `POSTGRES_USER`／`POSTGRES_PASSWORD`／`POSTGRES_DB`，0600），
 不是 release checkout；只改 `postgres` 會讓 DB 重啟，所以要在約好的維護窗口做，且先停 bot。
-`bfx-postgres:local` 會被 DR 流程從 release 重建，所以 `up` 一定會 recreate postgres，
-即使 compose 沒變；只能用 `--no-deps --no-build` 指名服務。
+映像檔（`bfx-postgres:<major>`）與資料 volume 由 checkout 的 `.env`（`BFX_PG_MAJOR`、`BFX_PG_VOLUME`，不進 git）決定，
+兩者都沒有預設值，缺了 compose 就報錯。映像檔重建過時 `up` 會 recreate postgres，即使 compose 沒變；
+只能用 `--no-deps --no-build` 指名服務。換大版本見 [postgres-major-upgrade.md](postgres-major-upgrade.md)。
 
 ```bash
 cd /home/ubuntu/bfx-funding-bot

@@ -249,8 +249,13 @@ jobs:
           if-no-files-found: error
 
   backend_integration:
-    name: Backend (Python) — integration
+    name: Backend (Python) — integration (PostgreSQL ${{ matrix.postgres }})
     runs-on: ubuntu-latest
+    # Both majors until the 18 cluster is retired (docs/plans/2026-12-24-postgres-19-upgrade.md).
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["18", "19"]
     # The PG/testcontainers suite took ~17 min locally on 2026-09-24; 10 min
     # cancelled it mid-run, which reads as "cancelled", not as a failure.
     timeout-minutes: 30
@@ -267,9 +272,9 @@ jobs:
       BFX_SERVICE_VERSION: ${{ github.sha }}
       GITHUB_RUN_ID: ${{ github.run_id }}
       GITHUB_SHA: ${{ github.sha }}
-      # The DB tests run on one local PostgreSQL 18 per pytest process (tests/pg_local.py);
-      # the major must equal the one deploy/vm/postgres/Dockerfile pins.
-      BFX_TEST_PG_BIN: /usr/lib/postgresql/18/bin
+      # The DB tests run on one local PostgreSQL per pytest process (tests/pg_local.py);
+      # the major must be one deploy/vm/postgres/Dockerfile builds.
+      BFX_TEST_PG_BIN: /usr/lib/postgresql/${{ matrix.postgres }}/bin
       # Tests marked `docker` (containers, `docker exec psql`) must run here, never skip.
       BFX_REQUIRE_DOCKER: "1"
     steps:
@@ -283,8 +288,10 @@ jobs:
           checksum: "9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6"
           enable-cache: true
       - run: uv sync --all-groups
-      # PostgreSQL 18 server binaries only (each pytest process runs its own throwaway cluster).
-      - uses: ./.github/actions/postgres-18
+      # PostgreSQL server binaries only (each pytest process runs its own throwaway cluster).
+      - uses: ./.github/actions/postgres
+        with:
+          major: ${{ matrix.postgres }}
       # Keep third-party live smoke tests out of deterministic CI; run them
       # explicitly with `uv run pytest -m 'integration and live'`. The public venue
       # contract (`venue_contract`) and the public site (`public_site`) run daily in
@@ -295,7 +302,8 @@ jobs:
       - run: uv run pytest -m "integration and not live and not venue_contract and not public_site" -q --maxfail=3 --durations=25 -n 4 --dist loadfile --junitxml=junit/backend_integration.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: junit-backend_integration
+          # The ratchet counts junit-*: one major, since both run the same tests.
+          name: ${{ matrix.postgres == '19' && 'junit-backend_integration' || 'pg18-junit-backend_integration' }}
           path: backend/junit/backend_integration.xml
           retention-days: 7
           if-no-files-found: error
@@ -311,7 +319,7 @@ jobs:
       run:
         working-directory: backend
     env:
-      BFX_TEST_PG_BIN: /usr/lib/postgresql/18/bin
+      BFX_TEST_PG_BIN: /usr/lib/postgresql/19/bin
       SQUAWK_VERSION: 2.67.0
       # GitHub's asset digest for squawk-linux-x64 (the release ships no checksum file).
       SQUAWK_SHA256: 03efe0e666b63bf33e2493693ee0aa9dbed07cbdcd20f7a8292245c1da9d790a
@@ -328,7 +336,7 @@ jobs:
           checksum: "9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6"
           enable-cache: true
       - run: uv sync --all-groups
-      - uses: ./.github/actions/postgres-18
+      - uses: ./.github/actions/postgres
       - name: Install squawk
         run: |
           curl -fsSLo "$RUNNER_TEMP/squawk" \
