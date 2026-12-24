@@ -1,5 +1,5 @@
-# Both majors build from this file until the 18 data directory is retired; the caller names
-# one (`--build-arg PG_MAJOR=18|19`). PG_MAJOR and PGDATA below come from the base image.
+# Production runs 19; 18 builds only to restore a backup taken before the switch, until it is
+# retired (docs/runbooks/postgres-18-retirement.md). The caller names one (`--build-arg PG_MAJOR=18|19`). PG_MAJOR and PGDATA below come from the base image.
 ARG PG_MAJOR
 FROM postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2 AS base-18
 LABEL org.bfx.postgresql.base-digest="sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2"

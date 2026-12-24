@@ -17,13 +17,13 @@ Bitfinex 自動放貸 SaaS 平台。
 
 - **應用程式**（bot／webapi，與 tailnet 入口 netns／tailscale）：compose project `bfx-app`（`deploy/vm/docker-compose.app.yml`）。CI（`.github/workflows/release.yml`）在綠燈的 `main` commit 建 arm64 backend image（含前端 static export）推到 GHCR；VM 的 `bfx-deploy` timer 只以 digest 部署，VM 不 build image，部署不改變交易狀態。一次部署的步驟（migration 前停 webapi 與 bot、備份與 restore test、ledger、回滾、通知）見 `docs/runbooks/deploy.md`。
 - **資料服務**（Postgres）：compose project `bfx`，`docker-compose.bot.yml`（只有 postgres）。
-- Runbook：部署 `docs/runbooks/deploy.md`；交易狀態／包絡／停機／告警 `docs/runbooks/operations.md`；新主機的 DB roles／公開入口／首次安裝工具 `docs/runbooks/fresh-host-setup.md`；研究用一次性容器 `docs/runbooks/research-one-shot-jobs.md`；真錢放貸前的放行關卡 `docs/runbooks/launch-checklist.md`；服務目標 `docs/slo.md`；資安事故 `docs/runbooks/security-incident.md`；Postgres 換大版本 `docs/runbooks/postgres-major-upgrade.md`；換秘密 `docs/runbooks/secret-rotation.md`（bot／webapi 的秘密是 `/opt/bfx/runtime/secrets/` 下的檔案，見 deploy runbook「秘密檔」）。
+- Runbook：部署 `docs/runbooks/deploy.md`；交易狀態／包絡／停機／告警 `docs/runbooks/operations.md`；新主機的 DB roles／公開入口／首次安裝工具 `docs/runbooks/fresh-host-setup.md`；研究用一次性容器 `docs/runbooks/research-one-shot-jobs.md`；真錢放貸前的放行關卡 `docs/runbooks/launch-checklist.md`；服務目標 `docs/slo.md`；資安事故 `docs/runbooks/security-incident.md`；Postgres 18 的保留、還原與刪除 `docs/runbooks/postgres-18-retirement.md`；換秘密 `docs/runbooks/secret-rotation.md`（bot／webapi 的秘密是 `/opt/bfx/runtime/secrets/` 下的檔案，見 deploy runbook「秘密檔」）。
 
 | 服務 | 平台 |
 |------|------|
 | 營運 UI 與 webapi | VM `bfx-webapi`：只聽 `127.0.0.1:8000`，在 holder `bfx-netns` 的 network namespace 裡；唯一入口是 tailnet 節點 `bfx-tailscale` 的 Tailscale Serve（`https://bfx-ops.<tailnet>.ts.net`，只有 tailnet 內、policy 授予 operator capability 的人連得到；實際 host 見 `AGENTS.local.md`，入口說明見 `docs/runbooks/deploy.md`「Tailnet 入口」）。webapi 同時提供前端的 static export |
 | Bot | VM `bfx-bot` |
-| Database | 自托 Postgres 18（`bfx-postgres`，volume `bfx_pgdata`；roles：owner、`bfx_bot`、`bfx_webapi`、`bfx_operator`、`bfx_research`） |
+| Database | 自托 Postgres 19（`bfx-postgres`，volume `bfx_pgdata_19`，大版本與 volume 名稱由 VM checkout 的 `.env` 指定；roles：owner、`bfx_bot`、`bfx_webapi`、`bfx_operator`、`bfx_research`） |
 
 - 備份與 DR 見 `docs/runbooks/offsite-dr.md`，定期與背景工作（含每週報告）見 `docs/runbooks/operations.md` §8；systemd unit 在 `deploy/vm/systemd/`，實際啟用與健康狀態須查目標環境。
 - 在 prod stack 用 `docker compose run bot` 跑長時間的一次性任務時必加 `--label autoheal=false`，否則約 5 分鐘後被 autoheal 砍掉。
@@ -43,7 +43,7 @@ Bitfinex 自動放貸 SaaS 平台。
 | `alembic upgrade head` | `backend/` | `cd backend && uv run alembic upgrade head` |
 | `alembic check` | `backend/` | `cd backend && uv run alembic check`（驗證 metadata 與 DB 無 drift） |
 
-測試資料庫：DB 測試只用本機 PostgreSQL（每個 pytest process／xdist worker 各自啟動一台拋棄式 server，不用 Docker）。需要 binaries：macOS `brew install postgresql@19`（自動找 `/opt/homebrew/opt/postgresql@<major>/bin`，新的優先），其他環境用 `BFX_TEST_PG_BIN` 指向 `bin` 目錄（Linux 為 PGDG `/usr/lib/postgresql/<major>/bin`）；major 必須是 `deploy/vm/postgres/Dockerfile` 會建的版本（`FROM postgres:<major>`；18 退役前是 18 與 19，CI 的整合測試兩個都跑），否則測試開始即失敗，不會退回 Docker 或別的版本。標 `docker` 的測試（真實容器、`docker exec psql`）無 Docker daemon 時自動 skip；`BFX_REQUIRE_DOCKER=1`（CI 設定）改為失敗。預設序列執行，`addopts` 沒有 `-n`。
+測試資料庫：DB 測試只用本機 PostgreSQL（每個 pytest process／xdist worker 各自啟動一台拋棄式 server，不用 Docker）。需要 binaries：macOS `brew install postgresql@19`（自動找 `/opt/homebrew/opt/postgresql@<major>/bin`，新的優先），其他環境用 `BFX_TEST_PG_BIN` 指向 `bin` 目錄（Linux 為 PGDG `/usr/lib/postgresql/<major>/bin`）；major 必須是 `deploy/vm/postgres/Dockerfile` 會建的版本（`FROM postgres:<major>`；18 只為還原舊備份保留，CI 跑 19），否則測試開始即失敗，不會退回 Docker 或別的版本。標 `docker` 的測試（真實容器、`docker exec psql`）無 Docker daemon 時自動 skip；`BFX_REQUIRE_DOCKER=1`（CI 設定）改為失敗。預設序列執行，`addopts` 沒有 `-n`。
 
 備註：`backend/` 必須 cd 進去才會走 uv 管的 Python 3.13；從 repo root 直接跑會撞 pyenv 3.12 的 sqlalchemy。`.env` 是 repo root 的 symlink（worktree 重建後要 `ln -sf ../.env backend/.env`）。
 

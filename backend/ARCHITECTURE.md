@@ -671,7 +671,7 @@ DR 狀態不擋交易或 resume（ADR 2026-09-25 D6）。
 
 Isolated restore 的 staged boundary 固定如下：Compose 只以 `restore-data` 作為
 logical volume key，由 runner 注入 generated external volume name；production
-`bfx_pgdata` 永不成為 restore target。`restore-db` 先同時加入 generated internal
+正式資料 volume 永不成為 restore target。`restore-db` 先同時加入 generated internal
 network 與 temporary R2 egress network，healthcheck 後須以 SQL role `bfx` 在既有
 baseline DB 確認 `pg_is_in_recovery()=false`（同一 global deadline），才斷開
 R2 egress，核對 membership 恰好只含 generated internal network。
@@ -764,7 +764,7 @@ deployment reconciler 在 ledger 的 `spendable` 內、依各 cell 的 `max_new_
 | 服務 | 平台 |
 |---|---|
 | Backend daemon | VM 自托（`<vm-host>`，Docker，Python 3.13 + uv；`bfx-bot`/`bfx-webapi`。Koyeb 已於 2026-05-31 cutover 至 VM） |
-| Database | VM 自托 Postgres 18（`bfx-postgres`。Neon 已於 2026-06-23 棄用歸零） |
+| Database | VM 自托 Postgres 19（`bfx-postgres`。Neon 已於 2026-06-23 棄用歸零） |
 | 營運 UI | 前端 static export build 進 backend image，由 webapi 提供；入口是 tailnet 節點 `bfx-tailscale`（Tailscale Serve，只限 tailnet 內），見上方「Web API identity」 |
 
 **跨 migration 的契約（`core/schema_head.py`）**：serialized projector 的 seeded cursor 與 projection archive 各由一個 migration 建立；之後每個 migration 以模組屬性 `ledger_contract = "preserved" | "changed"` 宣告是否改變它，契約成立的 revision 集合由此推導（從 head 往回到最近一個 changed，或到建立它的那個），不再有人工維護的清單。`tests/test_schema_head.py` 拒絕沒宣告的 migration 與多個 head。
@@ -990,7 +990,7 @@ allowlist 或第二個 postgres，理由是單一 VM 的管理成本；最小權
 | 備份 | VM，`bfx-pgbackrest-backup` | unit 上限 7200 秒（`bfx-pgbackrest-backup.service:11`）；上傳 R2 |
 | 每週報告 | VM，`bfx-weekly-report`（每週一） | unit 上限 5400 秒（`bfx-weekly-report.service:25`）；研究與 ingest 步驟有自己的 `timeout`（600–1200 秒，`deploy/vm/ops/docker-compose.weekly-report.yml:76-91`），研究步驟失敗不擋報告；公開站是另一個 unit（`bfx-public-site.service:24`，上限 900 秒，build 300 秒） |
 | 研究資料回補 | VM 一次性容器 | liquidations 預設每 25 秒一個 request、429 後睡 240 秒，完整回補數小時（`backend/scripts/ingest_liquidations.py:50-53`）；deriv status 客戶端每分鐘 18 個 request（`docs/runbooks/research-one-shot-jobs.md:17-19`） |
-| 整合測試全量 | CI（`-n 4`，job 上限 30 分鐘，`.github/workflows/ci.yml:212,249`）；本機 `-n 6` | 每個 worker 一台拋棄式 Postgres（CI 的整合測試 18 與 19 各跑一次） |
+| 整合測試全量 | CI（`-n 4`，job 上限 30 分鐘，`.github/workflows/ci.yml:212,249`）；本機 `-n 6` | 每個 worker 一台拋棄式 Postgres（CI 是 19） |
 | Bitfinex 已驗證端點 | bot | 每個 key 一個 gate 排序 nonce，背景讀取 10 秒截斷（`external/bitfinex/auth_rest.py:54,460-468`）；每個觀測 cycle 有 request 上限（`modules/execution/venue_observation.py:49,313`）；送單 token bucket（`pre_trade_limits.command_rate`，`modules/execution/safety/pre_trade.py:249-250`）；同一把 key 的其他使用者會撞 nonce（`docs/runbooks/operations.md:625`） |
 | public CSV 與 proof summary | Cloudflare Pages 靜態檔（`borrowrate.pages.dev`） | 每週產生一次（CSV 每幣別約 87,600 列，`scripts/build_public_site.py`），網路流量只到 Pages、不到 VM；`_headers` 帶 `Cache-Control: public, max-age=3600` |
 | webapi 私有 API | webapi | 每個 operator 每分鐘 120 次讀、30 次寫，超過回 429（`modules/api/ratelimit.py:4-5,61-62`） |

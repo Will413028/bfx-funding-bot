@@ -131,7 +131,7 @@ volume（`docker volume ls --filter name=redisdata`）保留 30 天後再刪。
 不是 release checkout；只改 `postgres` 會讓 DB 重啟，所以要在約好的維護窗口做，且先停 bot。
 映像檔（`bfx-postgres:<major>`）與資料 volume 由 checkout 的 `.env`（`BFX_PG_MAJOR`、`BFX_PG_VOLUME`，不進 git）決定，
 兩者都沒有預設值，缺了 compose 就報錯。映像檔重建過時 `up` 會 recreate postgres，即使 compose 沒變；
-只能用 `--no-deps --no-build` 指名服務。換大版本見 [postgres-major-upgrade.md](postgres-major-upgrade.md)。
+只能用 `--no-deps --no-build` 指名服務。18 的保留與還原見 [postgres-18-retirement.md](postgres-18-retirement.md)。
 
 ```bash
 cd /home/ubuntu/bfx-funding-bot

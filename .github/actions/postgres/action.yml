@@ -2,17 +2,11 @@ name: Install PostgreSQL (PGDG)
 description: >-
   Server binaries only; each pytest process initialises and runs its own throwaway
   cluster (backend/tests/pg_local.py). Callers set BFX_TEST_PG_BIN to
-  /usr/lib/postgresql/<major>/bin.
-inputs:
-  major:
-    description: The major to install; one that deploy/vm/postgres/Dockerfile builds.
-    default: "19"
+  /usr/lib/postgresql/19/bin.
 runs:
   using: composite
   steps:
     - shell: bash
-      env:
-        PG_MAJOR: ${{ inputs.major }}
       run: |
         sudo install -d /usr/share/postgresql-common/pgdg
         sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
@@ -23,5 +17,5 @@ runs:
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends postgresql-common
         sudo sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf
-        sudo apt-get install -y --no-install-recommends "postgresql-${PG_MAJOR}"
-        "/usr/lib/postgresql/${PG_MAJOR}/bin/pg_ctl" --version
+        sudo apt-get install -y --no-install-recommends postgresql-19
+        /usr/lib/postgresql/19/bin/pg_ctl --version
