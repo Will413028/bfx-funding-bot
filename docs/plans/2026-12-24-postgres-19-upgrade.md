@@ -115,4 +115,4 @@
 | 3 工具與 CI 支援兩版 | 完成 | CI 在 18 與 19 都全綠；發版 #503（`5ad0364d`），18 換新映像檔停機 13 秒，`check` 通過；部署 #544 的 18 正式備份還原測試通過 | | PR #502、#503 |
 | 4 演練 | 完成 | 2026-12-25，用步驟 3 的映像檔與 compose 在隔離副本照 runbook 跑：停寫前備份到 19 完整備份結束 321 秒（轉換 245 秒、差異 0），`stanza-upgrade` 後退回 18 用 80 秒，`check` 與完整備份成功；沒有 `.env` 時 compose 報錯 | 備份寫本機測試 repo，正式的 R2 上傳時間沒量 | PR #502 |
 | 5 正式切換 | 完成 | 2026-12-24 17:45:15–17:53:01 UTC，停機 7 分 46 秒：轉換 4 分 6 秒，86 張表差異 0；19 的 `check` 與第一份完整備份成功；啟動後連續對帳 `conserved`、錯誤與重啟 0；從 R2 還原 19（168 秒）與切換前的 18 備份都通過 | | |
-| 6 收尾 | 完成 | CI 只跑 19；一次性工具已刪；ADR `docs/adr/2026-12-25-postgres-19-by-dump-and-restore.md` | 18 的資料 volume 已於 2026-12-25 經 Will 核准提前刪除；映像檔與 Dockerfile 的 18 延後，條件見 `docs/runbooks/postgres-18-retirement.md` | |
+| 6 收尾 | 完成 | CI 只跑 19；一次性工具已刪；ADR `docs/adr/2026-12-25-postgres-19-by-dump-and-restore.md` | 18 的資料 volume 已於 2026-12-25 經 Will 核准提前刪除；映像檔與程式裡的 18 同日核准清除（ADR Amendment） | |

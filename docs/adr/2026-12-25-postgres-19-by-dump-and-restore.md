@@ -34,3 +34,9 @@ tags: [bfx-funding-bot, decision, database, operations]
 ## Revocation Triggers
 
 - 資料量大到匯出匯入的停機超過 30 分鐘：下次大版本改評估 `pg_upgrade`。
+
+## Amendment (2026-12-25)
+
+owner 核准提前清掉 18：資料 volume、映像檔與能建、能還原 18 的程式都已刪除。Decision 第 2 點的變數只為防止誤啟動 18，跟著移除，compose 直接寫 `bfx-postgres:19` 與 `bfx_pgdata_19`（volume 仍是 external）；第 3 點只剩「用正式容器當下的映像檔」。
+
+R2 上切換前的 18 備份照保留期過期。過期前若必須還原，從 `961708cb` 建 18 的映像檔，並用該版的 `restore-drill.sh --backup-label <label> --postgres-image bfx-postgres:18`。轉換與比對工具在 `5ad0364d` 的 `deploy/vm/postgres/`。

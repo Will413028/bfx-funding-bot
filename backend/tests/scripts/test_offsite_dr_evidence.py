@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 EVIDENCE_PATH = ROOT / "deploy/vm/pgbackrest/evidence.py"
 TOKEN_SENTINEL = "TOKEN-SENTINEL"
 IMAGE_LABELS = {
-    "org.bfx.postgresql.base-digest": "sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2",
+    "org.bfx.postgresql.base-digest": "sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8",
     "org.bfx.pgbackrest.version": "2.60.1",
     "org.bfx.pgbackrest.source-sha256": "c6d8190fee982f0febdd2ca5ca112f83b4b0905ef9949e9cf64a46a6cc138026",
 }
@@ -120,11 +120,6 @@ def test_restore_freshness_accepts_window_boundaries(tmp_path: Path, age_ms: int
     report = _render_ledger(tmp_path, now_ms=NOW_MS + age_ms, image_labels=IMAGE_LABELS)
     assert report["measured"] is True
     assert report["image_labels"] == IMAGE_LABELS
-
-
-def test_the_image_of_either_major_is_accepted_and_named(tmp_path: Path) -> None:
-    labels = {**IMAGE_LABELS, "org.bfx.postgresql.base-digest": "sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8"}
-    assert _render_ledger(tmp_path, image_labels=labels)["image_labels"] == labels
 
 
 @pytest.mark.parametrize("labels", [None, {}, [], {**IMAGE_LABELS, "org.bfx.pgbackrest.version": "2.60.0"},
