@@ -338,7 +338,7 @@ def test_contract_round_trip_restores_the_previous_catalog(before_contract, clos
     assert head["trigger"] < before["trigger"]
     assert {row[0] for row in before["trigger"] - head["trigger"]} == {
         "uncertainty_request_evidence_epoch"}
-    # PostgreSQL 18 records a NOT NULL as a constraint too.
+    # PostgreSQL (18+) records a NOT NULL as a constraint too.
     assert head["constraint"] - before["constraint"] == {
         ("uncertainty_resolution_requests_observation_id_not_null", "NOT NULL observation_id")}
     assert before["constraint"] <= head["constraint"]

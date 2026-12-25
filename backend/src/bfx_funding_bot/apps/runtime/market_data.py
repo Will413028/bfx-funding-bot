@@ -33,6 +33,7 @@ from bfx_funding_bot.external.bitfinex.ws import (
 from bfx_funding_bot.modules.candles.gap_fill import fill_gap_from_rest
 from bfx_funding_bot.modules.candles.tables import FundingCandleRow
 from bfx_funding_bot.modules.market._internal.recorders.book_snapshot import BookSnapshotWriter
+from bfx_funding_bot.modules.market._internal.traded_rates import TradedRatePoller
 from bfx_funding_bot.modules.marketfeed.candle_writer import CandleWriter
 from bfx_funding_bot.modules.strategy import CellConfig
 
@@ -50,6 +51,8 @@ class MarketDataRuntime:
     session_factory: async_sessionmaker[AsyncSession]
     # Book depth self-recording (observe-only; fail-open inside). None when disabled.
     book_snapshot_writer: BookSnapshotWriter | None = None
+    # Prices new offers; None only in tests. Without it offers follow the book alone.
+    traded_rates: TradedRatePoller | None = None
     _stop: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def run(self, stop_event: asyncio.Event) -> None:
@@ -62,6 +65,8 @@ class MarketDataRuntime:
                 tg.create_task(self._ws_heartbeat_poll_loop(), name="ws_heartbeat")
             if self.book_snapshot_writer is not None:
                 tg.create_task(self.book_snapshot_writer.run(stop_event), name="book_snapshot")
+            if self.traded_rates is not None:
+                tg.create_task(self.traded_rates.run(stop_event), name="traded_rates")
 
     async def _candle_writer_loop(self) -> None:
         """Plumbing wrapper for self.writer.run() with FatalError pass-through.

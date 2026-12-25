@@ -85,11 +85,11 @@ bfx_pg_proc = postgresql_proc(
 
 @pytest.fixture(scope="session")
 def pg_server(request: pytest.FixtureRequest) -> pg_local.LocalPostgres:
-    """The process's PostgreSQL, checked to be a production major before and after start."""
+    """The process's PostgreSQL, checked to be the production major before and after start."""
     import psycopg
 
     try:
-        expected = pg_local.dockerfile_pg_majors()
+        expected = pg_local.dockerfile_pg_major()
         bin_dir = pg_local.find_pg_bin()
         if bin_dir is None:
             pytest.fail(pg_local.missing_bin_message(expected), pytrace=False)
@@ -200,9 +200,7 @@ def docker_pg_container() -> Iterator[object]:
     """The pinned production image (deploy/vm/postgres/Dockerfile), for ``docker`` tests only."""
     from testcontainers.postgres import PostgresContainer
 
-    bin_dir = pg_local.find_pg_bin()
-    assert bin_dir is not None, pg_local.missing_bin_message()
-    with PostgresContainer(pg_local.postgres_image_reference(pg_local.tool_major(bin_dir))) as container:
+    with PostgresContainer(pg_local.postgres_image_reference()) as container:
         yield container
 
 
@@ -390,7 +388,7 @@ def _fresh_alert_sink() -> Iterator[None]:
 
 
 # ---------------------------------------------------------------------------
-# Migrated governance database (PostgreSQL 18).
+# Migrated governance database (PostgreSQL 19).
 #
 # The trading-state, deployment and operator-request rules live in PostgreSQL
 # triggers and CHECK constraints (the authority; Python only fails earlier with a

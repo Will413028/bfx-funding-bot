@@ -18,11 +18,7 @@ services:
     build:
       context: .
       dockerfile: deploy/vm/postgres/Dockerfile
-      args:
-        PG_MAJOR: ${BFX_PG_MAJOR:?set in .env beside this file}
-    # BFX_PG_MAJOR and BFX_PG_VOLUME have no default: after an upgrade a default would start
-    # the retired cluster, whose money records stop at the switch.
-    image: bfx-postgres:${BFX_PG_MAJOR:?set in .env beside this file}
+    image: bfx-postgres:19
     container_name: bfx-postgres
     restart: unless-stopped
     # archive-async=y forks a background archive-push that outlives its parent. With
@@ -75,4 +71,4 @@ volumes:
   # External: a wrong name fails instead of starting an empty database.
   bfx_pgdata:
     external: true
-    name: ${BFX_PG_VOLUME:?set in .env beside this file}
+    name: bfx_pgdata_19

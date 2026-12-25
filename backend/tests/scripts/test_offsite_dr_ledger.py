@@ -41,7 +41,7 @@ REVISION = "c" * 40  # the drill checkout's HEAD: the release under test
 CURRENT_IMAGE = f"sha256:{'b' * 64}"  # bfx-bot:local, the running release
 CANDIDATE_IMAGE = f"sha256:{'c' * 64}"
 IMAGE_LABELS = {
-    "org.bfx.postgresql.base-digest": "sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2",
+    "org.bfx.postgresql.base-digest": "sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8",
     "org.bfx.pgbackrest.version": "2.60.1",
     "org.bfx.pgbackrest.source-sha256": "c6d8190fee982f0febdd2ca5ca112f83b4b0905ef9949e9cf64a46a6cc138026",
 }

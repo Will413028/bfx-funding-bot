@@ -110,7 +110,12 @@ from bfx_funding_bot.modules.lending.tracking.artifact import (
     FillModelEvidence,
     FillModelUnavailable,
 )
-from bfx_funding_bot.modules.market import BookUnavailable, FundingBookProvider, MarketSnapshot
+from bfx_funding_bot.modules.market import (
+    BookUnavailable,
+    FundingBookProvider,
+    MarketSnapshot,
+    TradedRateProvider,
+)
 from bfx_funding_bot.modules.observability import alerts
 from bfx_funding_bot.modules.strategy import (
     CellConfig,
@@ -257,6 +262,7 @@ class DeploymentReconciler:
         execution_gate: ExecutionGate,
         execution_policy: ExecutionPolicy,
         period_pricer: PeriodPricer,
+        traded_rates: TradedRateProvider | None = None,
         audit_context_factory: _AuditContextFactory,
         protection: ProtectionPort | None = None,
         fill_model_provider: FillModelEvidenceProvider | None = None,
@@ -306,6 +312,7 @@ class DeploymentReconciler:
         self._execution_gate = execution_gate
         self._execution_policy = execution_policy
         self._period_pricer = period_pricer
+        self._traded_rates = traded_rates
         self._audit_context_factory = audit_context_factory
         self._fill_model_provider = fill_model_provider
         self._rate_optimizer = rate_optimizer or RateOptimizer()
@@ -709,7 +716,34 @@ class DeploymentReconciler:
                     "book_state": unavailable.value if unavailable else "unknown",
                 },
             ), tenor
-        return signal, self._period_pricer.price(candidate=signal, snapshot=snapshot), tenor
+        return signal, self._price_offer(signal, snapshot, now=tick.now), tenor
+
+    def _price_offer(
+        self, candidate: DecisionPayload, snapshot: MarketSnapshot, *, now: int,
+    ) -> PriceDecision | BlockedExecution:
+        """What an offer for this candidate would go out at now, for submits and reprices.
+
+        `optimizer_live` keeps the book-only rule its fill model is fitted on. A long
+        offer never gets here: `choose_tenor` prices it, by that same rule, and no quote
+        has its tenor to reprice it by.
+        """
+        days = candidate.offer_duration_days
+        if not self._follows_trades or days is None or candidate.symbol is None:
+            return self._period_pricer.price(candidate=candidate, snapshot=snapshot)
+        return self._period_pricer.price_offer(
+            candidate=candidate, snapshot=snapshot,
+            traded_rate=self._traded_rate(candidate.symbol, days, now),
+        )
+
+    @property
+    def _follows_trades(self) -> bool:
+        return (self._traded_rates is not None
+                and self._execution_policy is not ExecutionPolicy.OPTIMIZER_LIVE)
+
+    def _traded_rate(self, symbol: str, period_days: int, now: int) -> Decimal | None:
+        if self._traded_rates is None:
+            return None
+        return self._traded_rates.rate(symbol, period_days=period_days, now_ms=now)
 
     def _optimized(
         self, decision: DecisionPayload, price: PriceDecision | BlockedExecution,
@@ -1083,8 +1117,12 @@ class DeploymentReconciler:
             return {}
         refs: dict[str, float] = {}
         for offer in offers:
+            if self._follows_trades and self._traded_rate(symbol, offer.period_days, now) is None:
+                # The offer may rest at the traded rate; the book alone would call it stale.
+                continue
             ref_rate = _book_reprice_reference_for(
-                pricer=self._period_pricer, snapshot=snapshot, symbol=symbol,
+                price_of=lambda candidate: self._price_offer(candidate, snapshot, now=now),
+                symbol=symbol,
                 quotes=quotes, offer=offer,
             )
             if ref_rate is not None:
@@ -1254,14 +1292,13 @@ def _offer_rate(candidate: DecisionPayload) -> Decimal:
 
 def _book_reprice_reference_for(
     *,
-    pricer: PeriodPricer,
-    snapshot: MarketSnapshot,
+    price_of: Callable[[DecisionPayload], PriceDecision | BlockedExecution],
     symbol: str,
     quotes: list[StandingQuote],
     offer: ActiveFundingOffer,
 ) -> float | None:
     """The rate the bot would post now for this offer's period and remaining amount:
-    max over the active quotes of that period, priced by the same PeriodPricer that
+    max over the active quotes of that period, priced by the same rule that
     prices submissions. None when nothing prices (no quote for the period, or the
     book blocks every candidate) — and None means "do not cancel"."""
     priced: list[float] = []
@@ -1276,7 +1313,7 @@ def _book_reprice_reference_for(
             offer_duration_days=offer.period_days,
             symbol=symbol,
         )
-        price = pricer.price(candidate=candidate, snapshot=snapshot)
+        price = price_of(candidate)
         if isinstance(price, PriceDecision):
             priced.append(float(price.rate))
     return max(priced) if priced else None

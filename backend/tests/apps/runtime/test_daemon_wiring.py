@@ -95,6 +95,11 @@ async def test_normal_live_boot_halted_two_cells(monkeypatch, tmp_path, httpx_mo
             return
         daemon = await build_daemon(cells_yaml_path=path, skip_ws=True)
         assert len(daemon.config.cells) == 2
+        # The poller that runs is the one that prices: a missed hand-over would only show
+        # as offers going out at the old, lower price.
+        assert daemon.market_data.traded_rates is not None
+        assert (daemon.periodic_reconcile._deployment._traded_rates
+                is daemon.market_data.traded_rates)
         assert (await halt.current()).state == "HALTED"
         status = await daemon.trading_status.snapshot()
         assert status["halt"]["halted"]

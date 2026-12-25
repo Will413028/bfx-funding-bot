@@ -97,6 +97,19 @@ async def test_funding_book_parses_with_both_sides(rest: BitfinexREST, symbol: s
         assert lv.count >= 1
 
 
+@pytest.mark.parametrize("symbol", SYMBOLS)
+async def test_funding_trades_parse_and_cover_the_last_hours(
+    rest: BitfinexREST, symbol: str
+) -> None:
+    start = _now_ms() - DAY_MS // 4
+    trades = await rest.get_funding_trades(symbol=symbol, start=start)
+    assert len(trades) >= 3, "fewer than 3 funding trades in six hours"
+    assert min(t.mts for t in trades) >= start
+    assert any(t.amount < 0 for t in trades), "no borrower-side trade: the sign changed"
+    assert {t.period for t in trades} <= set(PERIODS)
+    assert median(t.rate for t in trades if t.period == 2) <= MAX_DAILY_RATE
+
+
 async def test_ust_usd_fx_meets_the_funding_rule() -> None:
     async with httpx.AsyncClient() as http:
         evidence = await FundingRules(http=http, clock=_now_ms).observe("fUST")
