@@ -46,22 +46,22 @@ def test_refuses_unapproved_data_path_without_touching_existing_files(
 
 def run_function(body: str, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["bash", "-c", 'export PG_MAJOR=18; source "$1"; shift; ' + body, "test", str(SCRIPT), *args],
+        ["bash", "-c", 'export PG_MAJOR=19; source "$1"; shift; ' + body, "test", str(SCRIPT), *args],
         capture_output=True, text=True, check=False,
     )
 
 
-@pytest.mark.parametrize("entry", ["18/docker/PG_VERSION", "18/docker/.hidden", "18/other", "other"])
+@pytest.mark.parametrize("entry", ["19/docker/PG_VERSION", "19/docker/.hidden", "19/other", "other"])
 def test_rejects_nonempty_restore_volume_without_deleting(tmp_path: Path, entry: str) -> None:
     sentinel = tmp_path / entry
     sentinel.parent.mkdir(parents=True, exist_ok=True)
     sentinel.write_text("keep")
-    result = run_function('validate_empty_target "$1" "$2"', str(tmp_path), str(tmp_path / "18/docker"))
+    result = run_function('validate_empty_target "$1" "$2"', str(tmp_path), str(tmp_path / "19/docker"))
     assert result.returncode == 2
     assert sentinel.read_text() == "keep"
 
 
-@pytest.mark.parametrize("relative", ["18", "18/docker"])
+@pytest.mark.parametrize("relative", ["19", "19/docker"])
 def test_rejects_symlink_in_restore_path(tmp_path: Path, relative: str) -> None:
     root = tmp_path / "volume"
     root.mkdir()
@@ -70,7 +70,7 @@ def test_rejects_symlink_in_restore_path(tmp_path: Path, relative: str) -> None:
     link = root / relative
     link.parent.mkdir(parents=True, exist_ok=True)
     link.symlink_to(outside, target_is_directory=True)
-    result = run_function('validate_empty_target "$1" "$2"', str(root), str(root / "18/docker"))
+    result = run_function('validate_empty_target "$1" "$2"', str(root), str(root / "19/docker"))
     assert result.returncode == 2
     assert link.is_symlink()
     assert list(outside.iterdir()) == []
@@ -78,7 +78,7 @@ def test_rejects_symlink_in_restore_path(tmp_path: Path, relative: str) -> None:
 
 @pytest.mark.parametrize("existing_subdirs", [False, True])
 def test_allows_only_empty_versioned_target(tmp_path: Path, existing_subdirs: bool) -> None:
-    data = tmp_path / "18/docker"
+    data = tmp_path / "19/docker"
     if existing_subdirs:
         data.mkdir(parents=True)
     result = run_function('validate_empty_target "$1" "$2"', str(tmp_path), str(data))
@@ -125,16 +125,16 @@ def test_invalid_identity_or_recovery_input_fails_closed(volume: str, backup: st
 
 
 def test_directory_preparation_covers_parent_and_data(tmp_path: Path) -> None:
-    data = tmp_path / "18/docker"
+    data = tmp_path / "19/docker"
     result = run_function(
         'chown() { printf "%s\\n" "$@"; }; prepare_restore_directories "$1" "$2"',
         str(tmp_path), str(data),
     )
     assert result.returncode == 0, result.stderr
     assert data.is_dir()
-    assert (tmp_path / "18").stat().st_mode & 0o777 == 0o700
+    assert (tmp_path / "19").stat().st_mode & 0o777 == 0o700
     assert data.stat().st_mode & 0o777 == 0o700
-    assert result.stdout.splitlines() == ["70:70", str(tmp_path / "18"), str(data)]
+    assert result.stdout.splitlines() == ["70:70", str(tmp_path / "19"), str(data)]
 
 
 def test_unreadable_configuration_fails_with_safe_marker() -> None:
@@ -176,7 +176,7 @@ chmod 644 /etc/pgbackrest/pgbackrest.conf
 case "$TEST_CASE" in
   existing) mkdir -p "$PGDATA"; printf keep > "$PGDATA/PG_VERSION" ;;
   hidden) mkdir -p "$PGDATA"; printf keep > "$PGDATA/.hidden" ;;
-  symlink) mkdir -p /tmp/other; ln -s /tmp/other /var/lib/postgresql/18 ;;
+  symlink) mkdir -p /tmp/other; ln -s /tmp/other /var/lib/postgresql/19 ;;
   config_private) chown 0:0 /etc/pgbackrest/pgbackrest.conf; chmod 600 /etc/pgbackrest/pgbackrest.conf ;;
   secret_private) chown 0:0 /etc/pgbackrest/conf.d/r2.conf; chmod 600 /etc/pgbackrest/conf.d/r2.conf ;;
   secret_symlink) ln -s /etc/pgbackrest/conf.d/r2.conf /etc/pgbackrest/conf.d/a.conf ;;
@@ -201,7 +201,7 @@ exec bash /subject.sh
                 ["docker", "run", "--rm", "--name", verifier, "--pull=never", "--network=none", "--user=70:70",
                  "--mount", f"type=volume,src={volume},dst=/inspect,readonly",
                  "--entrypoint", "/bin/sh", image, "-ec",
-                 "test -x /inspect/18 && test -r /inspect/18/docker"],
+                 "test -x /inspect/18 && test -r /inspect/19/docker"],
                 check=True, capture_output=True, timeout=30,
             )
         elif case in {"existing", "hidden"}:
@@ -209,7 +209,7 @@ exec bash /subject.sh
             sentinel = subprocess.run(
                 ["docker", "run", "--rm", "--name", verifier, "--pull=never", "--network=none",
                  "--mount", f"type=volume,src={volume},dst=/inspect,readonly",
-                 "--entrypoint", "/bin/cat", image, f"/inspect/18/docker/{leaf}"],
+                 "--entrypoint", "/bin/cat", image, f"/inspect/19/docker/{leaf}"],
                 check=True, capture_output=True, text=True, timeout=30,
             )
             assert sentinel.stdout == "keep"

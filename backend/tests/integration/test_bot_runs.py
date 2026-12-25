@@ -247,7 +247,7 @@ def test_the_runtime_role_inserts_runs_and_updates_only_their_end(pg_templates, 
 
 @pytest.fixture
 def frozen_pg(tmp_path):  # type: ignore[no-untyped-def]
-    """A throwaway PG18 of this test's own, migrated to head with the account seeded.
+    """A throwaway PostgreSQL of this test's own, migrated to head with the account seeded.
 
     Yields ``(async_url, freeze)``; ``freeze()`` SIGSTOPs the postmaster and every backend
     (the reviewer's reproduction of an unresponsive database) and thaws them again after

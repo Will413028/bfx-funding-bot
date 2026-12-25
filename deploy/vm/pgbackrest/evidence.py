@@ -73,13 +73,8 @@ _NETWORK_NAME = re.compile(r"bfx-dr-[a-z0-9-]+")
 _WAL_NAME = re.compile(r"[A-Za-z0-9._-]{1,128}")
 _TARGET_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _MAX_EVIDENCE_AGE_MS = 900_000
-_BASE_DIGEST_LABEL = "org.bfx.postgresql.base-digest"
-# deploy/vm/postgres/Dockerfile builds either base; the drill restores with production's image.
-_BASE_DIGESTS = frozenset({
-    "sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2",  # postgres:18
-    "sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8",  # postgres:19
-})
 _IMAGE_LABELS = {
+    "org.bfx.postgresql.base-digest": "sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8",
     "org.bfx.pgbackrest.version": "2.60.1",
     "org.bfx.pgbackrest.source-sha256": "c6d8190fee982f0febdd2ca5ca112f83b4b0905ef9949e9cf64a46a6cc138026",
 }
@@ -267,9 +262,9 @@ def validate_image_labels(image_labels: Mapping[str, str]) -> dict[str, str]:
     """Keep only the three exact pinned labels; arbitrary metadata is never evidence."""
     if not isinstance(image_labels, Mapping) or any(
         image_labels.get(name) != expected for name, expected in _IMAGE_LABELS.items()
-    ) or image_labels.get(_BASE_DIGEST_LABEL) not in _BASE_DIGESTS:
+    ):
         _raise("restore_output_invalid")
-    return {_BASE_DIGEST_LABEL: image_labels[_BASE_DIGEST_LABEL], **_IMAGE_LABELS}
+    return dict(_IMAGE_LABELS)
 
 
 def _parse_image_labels(raw: str) -> dict[str, str]:

@@ -1,8 +1,9 @@
-"""One throwaway PostgreSQL server per pytest process, started from local binaries (no Docker).
+"""One throwaway PostgreSQL 19 per pytest process, started from local binaries (no Docker).
 
-The server comes from ``pytest-postgresql``'s process fixture, launched from the binaries
-found by :func:`find_pg_bin`. The suite refuses a major that ``deploy/vm/postgres/Dockerfile``
-does not build: the majors are parsed out of its ``FROM postgres:`` lines, the single source.
+The server comes from ``pytest-postgresql``'s process fixture, launched from the PostgreSQL 19
+binaries found by :func:`find_pg_bin`. Production runs ``postgres:19-alpine`` (see
+``deploy/vm/postgres/Dockerfile``), so the suite refuses any other major version: the major is
+parsed out of that Dockerfile's ``FROM`` line, which stays the single source.
 
 initdb uses the ``builtin`` C.UTF-8 collation provider. Production is libc ``en_US.utf8`` on
 musl, which orders by code point; ``C.UTF-8`` reproduces that on macOS (which has no
@@ -26,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 POSTGRES_DOCKERFILE = ROOT / "deploy" / "vm" / "postgres" / "Dockerfile"
 BIN_ENV = "BFX_TEST_PG_BIN"
-HOMEBREW_OPT = Path("/opt/homebrew/opt")
+HOMEBREW_PG19_BIN = Path("/opt/homebrew/opt/postgresql@19/bin")
 INITDB_LOCALE_OPTIONS = (
     "--encoding=UTF8",
     "--locale=C",
@@ -53,44 +54,41 @@ class PgVersionMismatchError(RuntimeError):
     pass
 
 
-def postgres_image_reference(major: int) -> str:
-    """``postgres:<major>-alpine@sha256:...`` as the VM image's Dockerfile pins it."""
-    match = re.search(rf"^FROM\s+(postgres:{major}\S*@sha256:[0-9a-f]{{64}})\b",
-                      POSTGRES_DOCKERFILE.read_text(), re.MULTILINE)
+def postgres_image_reference(dockerfile: str | None = None) -> str:
+    """``postgres:19-alpine@sha256:...``: the first ``FROM postgres:...`` of the VM image."""
+    text = POSTGRES_DOCKERFILE.read_text() if dockerfile is None else dockerfile
+    match = re.search(r"^FROM\s+(postgres:\S+@sha256:[0-9a-f]{64})\b", text, re.MULTILINE)
     if match is None:
-        raise ValueError(f"no pinned `FROM postgres:{major}` line in the Dockerfile")
+        raise ValueError("no `FROM postgres:<tag>@sha256:<digest>` line in the Dockerfile")
     return match.group(1)
 
 
-def dockerfile_pg_majors(dockerfile: str | None = None) -> tuple[int, ...]:
-    """The majors of every ``FROM postgres:<major>...@sha256:<digest>`` line, newest first."""
-    text = POSTGRES_DOCKERFILE.read_text() if dockerfile is None else dockerfile
-    majors = re.findall(r"^FROM\s+postgres:(\d+)\S*@sha256:[0-9a-f]{64}\b", text, re.MULTILINE)
-    if not majors:
-        raise ValueError("no `FROM postgres:<major>...@sha256:<digest>` line in the Dockerfile")
-    return tuple(sorted({int(major) for major in majors}, reverse=True))
+def dockerfile_pg_major(dockerfile: str | None = None) -> int:
+    match = re.match(r"postgres:(\d+)", postgres_image_reference(dockerfile))
+    if match is None:
+        raise ValueError("the Dockerfile's postgres tag does not start with a major version")
+    return int(match.group(1))
 
 
 def find_pg_bin(
-    environ: Mapping[str, str] | None = None, *, homebrew: Path = HOMEBREW_OPT,
-    pg_config: str | None = None, majors: tuple[int, ...] | None = None,
+    environ: Mapping[str, str] | None = None, *, homebrew: Path = HOMEBREW_PG19_BIN,
+    pg_config: str | None = None, major: int | None = None,
 ) -> Path | None:
     """The directory with ``pg_ctl``/``initdb``/``pg_dump``, or None when none is installed.
 
     ``BFX_TEST_PG_BIN`` wins and must be valid (a typo is an error, never a silent fallback).
-    Otherwise, newest major first, the Homebrew keg, then the PGDG apt layout; then
+    Otherwise the Homebrew ``postgresql@19`` keg, then the PGDG apt layout, then
     ``pg_config --bindir``. An unversioned ``postgresql`` formula is never looked up by name.
     """
     environ = os.environ if environ is None else environ
-    majors = dockerfile_pg_majors() if majors is None else majors
+    major = dockerfile_pg_major() if major is None else major
     explicit = environ.get(BIN_ENV)
     if explicit:
         directory = Path(explicit)
         if not (directory / "pg_ctl").is_file():
-            raise PgBinNotFoundError(f"{BIN_ENV}={explicit} has no pg_ctl. " + _hint(majors))
+            raise PgBinNotFoundError(f"{BIN_ENV}={explicit} has no pg_ctl. " + _hint(major))
         return directory
-    candidates = [path for major in majors for path in (
-        homebrew / f"postgresql@{major}" / "bin", Path(f"/usr/lib/postgresql/{major}/bin"))]
+    candidates = [homebrew, Path(f"/usr/lib/postgresql/{major}/bin")]
     for candidate in candidates:
         if (candidate / "pg_ctl").is_file():
             return candidate
@@ -107,13 +105,13 @@ def find_pg_bin(
     return None
 
 
-def _hint(majors: tuple[int, ...]) -> str:
-    return INSTALL_HINT.format(major=majors[0], env=BIN_ENV, homebrew=HOMEBREW_OPT)
+def _hint(major: int) -> str:
+    return INSTALL_HINT.format(major=major, env=BIN_ENV, homebrew=HOMEBREW_PG19_BIN)
 
 
-def missing_bin_message(majors: tuple[int, ...] | None = None) -> str:
-    majors = dockerfile_pg_majors() if majors is None else majors
-    return f"No PostgreSQL {' or '.join(map(str, majors))} binaries found. " + _hint(majors)
+def missing_bin_message(major: int | None = None) -> str:
+    major = dockerfile_pg_major() if major is None else major
+    return f"No PostgreSQL {major} binaries found. " + _hint(major)
 
 
 def tool_major(bin_dir: Path, tool: str = "pg_ctl") -> int:
@@ -126,11 +124,11 @@ def tool_major(bin_dir: Path, tool: str = "pg_ctl") -> int:
     return int(match.group(1))
 
 
-def check_major(found: int, expected: tuple[int, ...], what: str) -> None:
-    if found not in expected:
+def check_major(found: int, expected: int, what: str) -> None:
+    if found != expected:
         raise PgVersionMismatchError(
             f"{what} is PostgreSQL {found}, but deploy/vm/postgres/Dockerfile pins "
-            f"postgres:{' and '.join(map(str, expected))}. The suite runs on those majors only. "
+            f"postgres:{expected}. The suite runs on the production major only. "
             + _hint(expected)
         )
 

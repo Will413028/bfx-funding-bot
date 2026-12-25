@@ -192,7 +192,7 @@ docker compose -f docker-compose.bot.yml build postgres
 docker run --rm --user 70:70 --network none --entrypoint sh \
   --mount "type=bind,src=$PGBACKREST_SECRET_DIR,dst=/secrets,readonly" \
   --mount "type=bind,src=$(pwd)/deploy/vm/pgbackrest/pgbackrest.conf,dst=/etc/pgbackrest/pgbackrest.conf,readonly" \
-  "bfx-postgres:$(. ./.env && echo "$BFX_PG_MAJOR")" -ec 'test "$(id -u)" = 70; test "$(id -g)" = 70; test -r /etc/pgbackrest/pgbackrest.conf; test -r /secrets; test -x /secrets; test -r /secrets/r2.conf'
+  bfx-postgres:19 -ec 'test "$(id -u)" = 70; test "$(id -g)" = 70; test -r /etc/pgbackrest/pgbackrest.conf; test -r /secrets; test -x /secrets; test -r /secrets/r2.conf'
 ```
 
 Require the host validator and this network-free container access check to
@@ -584,7 +584,7 @@ bfx-deploy creates those checkouts (git worktrees of the mirror, owned by
 tested with its own scripts before it ships and runs on schedule after it
 deploys. The image is the exception: the test restores on the image of the running
 production container. A release that changes the image's pins (base digest or pgBackRest
-version, `_BASE_DIGESTS`/`_IMAGE_LABELS` in `evidence.py`) therefore fails its own restore
+version, `_IMAGE_LABELS` in `evidence.py`) therefore fails its own restore
 test until postgres runs the new image: restart postgres on it before the release deploys
 (`deploy.md`, 換 postgres 映像檔的 release). To re-run the test by hand, for example after changing the secrets:
 

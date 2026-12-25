@@ -14,10 +14,9 @@ Placeholder：`<owner>` 是 Postgres owner role（`POSTGRES_USER`，migration �
 `POSTGRES_PASSWORD` 只在空的 PGDATA 第一次 initdb 時用到。不要把 app 的 runtime env
 （KEK、連線字串、API key）放進這個檔：資料庫容器用不到它們，`docker inspect` 卻看得到。
 
-同目錄的 `.env`（不進 git）指名大版本與資料 volume，volume 要先建好：
+資料 volume 是 external（名稱打錯會報錯，不會生出空的資料庫），要先建好：
 
 ```bash
-printf 'BFX_PG_MAJOR=19\nBFX_PG_VOLUME=bfx_pgdata_19\n' > .env
 docker volume create bfx_pgdata_19
 ```
 
