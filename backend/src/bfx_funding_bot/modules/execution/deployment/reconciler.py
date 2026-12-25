@@ -728,16 +728,22 @@ class DeploymentReconciler:
         has its tenor to reprice it by.
         """
         days = candidate.offer_duration_days
-        if (
-            self._traded_rates is None or days is None or candidate.symbol is None
-            or self._execution_policy is ExecutionPolicy.OPTIMIZER_LIVE
-        ):
+        if not self._follows_trades or days is None or candidate.symbol is None:
             return self._period_pricer.price(candidate=candidate, snapshot=snapshot)
         return self._period_pricer.price_offer(
             candidate=candidate, snapshot=snapshot,
-            traded_rate=self._traded_rates.rate(
-                candidate.symbol, period_days=days, now_ms=now),
+            traded_rate=self._traded_rate(candidate.symbol, days, now),
         )
+
+    @property
+    def _follows_trades(self) -> bool:
+        return (self._traded_rates is not None
+                and self._execution_policy is not ExecutionPolicy.OPTIMIZER_LIVE)
+
+    def _traded_rate(self, symbol: str, period_days: int, now: int) -> Decimal | None:
+        if self._traded_rates is None:
+            return None
+        return self._traded_rates.rate(symbol, period_days=period_days, now_ms=now)
 
     def _optimized(
         self, decision: DecisionPayload, price: PriceDecision | BlockedExecution,
@@ -1111,6 +1117,9 @@ class DeploymentReconciler:
             return {}
         refs: dict[str, float] = {}
         for offer in offers:
+            if self._follows_trades and self._traded_rate(symbol, offer.period_days, now) is None:
+                # The offer may rest at the traded rate; the book alone would call it stale.
+                continue
             ref_rate = _book_reprice_reference_for(
                 price_of=lambda candidate: self._price_offer(candidate, snapshot, now=now),
                 symbol=symbol,

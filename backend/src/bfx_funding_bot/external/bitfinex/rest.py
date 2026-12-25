@@ -245,7 +245,7 @@ class BitfinexREST:
             )
         try:
             body = resp.json()
-        except json.JSONDecodeError as e:
+        except ValueError as e:  # not JSON, or not even text
             raise BitfinexShapeError(f"invalid JSON: {e}") from e
         if not isinstance(body, list) or not all(isinstance(row, list) for row in body):
             raise BitfinexShapeError("funding trades: expected a list of lists")

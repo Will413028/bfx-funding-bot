@@ -29,6 +29,8 @@ MIN_TRADES = 3
 
 POLL_INTERVAL_S = 60
 MAX_AGE_MS = 300_000
+# Well under the container's 30 s stop grace: a silent venue must not hold up a stop.
+READ_TIMEOUT_S = 10
 
 
 class _RestProtocol(Protocol):
@@ -64,9 +66,10 @@ class TradedRatePoller:
         for symbol in self._symbols:
             asked_at = self._clock()
             try:
-                trades = await self._rest.get_funding_trades(
-                    symbol=symbol, start=asked_at - WINDOW_MS)
-            except BitfinexError as exc:
+                async with asyncio.timeout(READ_TIMEOUT_S):
+                    trades = await self._rest.get_funding_trades(
+                        symbol=symbol, start=asked_at - WINDOW_MS)
+            except (BitfinexError, TimeoutError) as exc:
                 log.warning("traded_rate_unavailable symbol=%s error=%r", symbol, exc)
                 continue
             rates = [trade.rate for trade in trades if trade.period == PERIOD_DAYS]

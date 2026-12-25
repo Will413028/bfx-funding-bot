@@ -39,9 +39,10 @@ async def test_an_unexpected_shape_is_a_shape_error(body: object) -> None:
         await _fetch(httpx.Response(200, json=body))
 
 
-async def test_a_body_that_is_not_json_is_a_shape_error() -> None:
+@pytest.mark.parametrize("body", [b"<html>", b"\xff\xfe\xfa"], ids=["html", "not-utf8"])
+async def test_a_body_that_is_not_json_is_a_shape_error(body: bytes) -> None:
     with pytest.raises(BitfinexShapeError):
-        await _fetch(httpx.Response(200, text="<html>"))
+        await _fetch(httpx.Response(200, content=body))
 
 
 async def test_a_server_error_is_an_api_error() -> None:

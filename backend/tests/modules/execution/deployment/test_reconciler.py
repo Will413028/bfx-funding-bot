@@ -2169,8 +2169,8 @@ async def test_long_tenor_fallback_still_reports_a_block_of_the_offer_it_sends()
 class _Traded:
     """The traded rate for every period, so only the caller can keep it off a long offer."""
 
-    def __init__(self, rate: str) -> None:
-        self._rate = D(rate)
+    def __init__(self, rate: str | None) -> None:
+        self._rate = None if rate is None else D(rate)
 
     def rate(self, symbol: str, *, period_days: int, now_ms: int) -> Decimal | None:
         return self._rate
@@ -2194,9 +2194,12 @@ async def test_the_traded_rate_changes_neither_the_long_tenor_choice_nor_its_pri
     assert tenor["base_rate"] == "0.00017999"
 
 
-@pytest.mark.parametrize(("traded", "cancelled"), [("0.00025", []), ("0.00020", ["42"])])
+@pytest.mark.parametrize(("traded", "cancelled"), [
+    ("0.00025", []), ("0.00020", ["42"]),
+    (None, []),  # unknown: the book alone cannot say an offer at the traded rate is stale
+])
 async def test_reprice_measures_an_offer_against_the_traded_rate(
-    traded: str, cancelled: list[str],
+    traded: str | None, cancelled: list[str],
 ) -> None:
     # The 2-day book alone would price 0.00018 and cancel a 0.00025 offer.
     canc = _FakeCanceller()

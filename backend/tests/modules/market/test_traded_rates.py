@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from bfx_funding_bot.external.bitfinex.errors import BitfinexShapeError
 from bfx_funding_bot.external.bitfinex.funding_trade_row import PublicFundingTrade
+from bfx_funding_bot.modules.market._internal import traded_rates
 from bfx_funding_bot.modules.market._internal.traded_rates import TradedRatePoller
 
 HOUR = 3_600_000
@@ -72,3 +73,20 @@ async def test_run_polls_at_once_and_stops() -> None:
     stop.set()
     await asyncio.wait_for(task, timeout=1)
     assert poller.rate("fUST", period_days=2, now_ms=HOUR) == Decimal("0.0002")
+
+
+async def test_a_read_that_never_answers_is_given_up(monkeypatch) -> None:
+    # The container gets 30 s to stop; a read must not hold the daemon for that long.
+    assert traded_rates.READ_TIMEOUT_S <= 10
+    monkeypatch.setattr(traded_rates, "READ_TIMEOUT_S", 0.01)
+
+    class _Silent(_Rest):
+        async def get_funding_trades(
+            self, *, symbol: str, start: int, limit: int = 10_000
+        ) -> list[PublicFundingTrade]:
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+    poller = _poller(_Silent(), [HOUR])
+    await asyncio.wait_for(poller.poll(), timeout=1)
+    assert poller.rate("fUST", period_days=2, now_ms=HOUR) is None
