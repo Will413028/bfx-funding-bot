@@ -9,6 +9,7 @@ from .contracts import (
     FundingBookProvider,
     MarketSnapshot,
     SeriesSpec,
+    TradedRateProvider,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "FundingBookProvider",
     "MarketSnapshot",
     "SeriesSpec",
+    "TradedRateProvider",
 ]
