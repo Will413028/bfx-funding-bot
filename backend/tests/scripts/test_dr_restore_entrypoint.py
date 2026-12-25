@@ -201,7 +201,7 @@ exec bash /subject.sh
                 ["docker", "run", "--rm", "--name", verifier, "--pull=never", "--network=none", "--user=70:70",
                  "--mount", f"type=volume,src={volume},dst=/inspect,readonly",
                  "--entrypoint", "/bin/sh", image, "-ec",
-                 "test -x /inspect/18 && test -r /inspect/19/docker"],
+                 "test -x /inspect/19 && test -r /inspect/19/docker"],
                 check=True, capture_output=True, timeout=30,
             )
         elif case in {"existing", "hidden"}:
