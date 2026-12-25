@@ -1,8 +1,14 @@
 """Exact-period market pricing for deployment candidates.
 
-A new offer is priced off the live book for its exact period: one tick under
-the lowest ask deep enough for it, or the signal rate when a bid already pays
-it. The hourly signal rate is not a lower bound: when the book has moved far
+`price_offer` prices what the bot sends and re-prices: one tick under the lowest ask
+deep enough for the offer, raised to the rate borrowers paid lately when that is
+higher, or the bid's rate when a bid already pays that much (ADR 2026-12-25).
+
+`price` is the rule before that ADR, book only. The long-tenor measurement still
+decides and prices with it: its conditions were registered before it started and stay
+fixed until it ends (plan 2026-11-22 seven-day tenor).
+
+In both, the hourly signal rate is not a lower bound: when the book has moved far
 below it the offer follows the book, because an offer left at a stale signal
 rate cannot fill (ADR 2026-11-22). The rate floor is the lending envelope's,
 enforced at submission by `OfferEnvelopeGuard`.
@@ -10,7 +16,7 @@ enforced at submission by `OfferEnvelopeGuard`.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import StrEnum
 
@@ -24,6 +30,8 @@ class PriceBranch(StrEnum):
     UNDERCUT = "undercut"
     # Historical name: the offer follows a book that is below the signal rate.
     RAISE = "raise"
+    # The lowest ask is under what borrowers paid lately: priced at the latter.
+    FOLLOW_TRADES = "follow_trades"
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +115,56 @@ class PeriodPricer:
         if competitive >= signal_rate:
             return PriceDecision(competitive, PriceBranch.UNDERCUT, evidence)
         return PriceDecision(competitive, PriceBranch.RAISE, evidence)
+
+    def price_offer(
+        self,
+        *,
+        candidate: DecisionPayload,
+        snapshot: MarketSnapshot,
+        traded_rate: Decimal | None,
+    ) -> PriceDecision | BlockedExecution:
+        """The rate to offer at; `traded_rate` None prices off the book alone.
+
+        The bid test compares with the rate the offer would otherwise go out at. Only
+        without a traded rate or an ask to follow is it the signal rate, as in `price`.
+        """
+        book = self.price(candidate=candidate, snapshot=snapshot)
+        if isinstance(book, BlockedExecution):
+            return book
+        amount = _required_decimal(candidate.offer_amount_usdt, "offer_amount_usdt")
+        period_days = candidate.offer_duration_days
+        asks = [
+            rate for level in snapshot.asks
+            if level.period == period_days and _decimal(level.amount) >= amount
+            and (rate := _decimal(level.rate)) > self.tick
+        ]
+        if traded_rate is None or not asks:
+            if book.branch is PriceBranch.TAKER:
+                return replace(book, rate=Decimal(str(book.evidence["bid_rate"])))
+            return book
+
+        competitive = min(asks) - self.tick
+        target = max(competitive, traded_rate)
+        evidence = {
+            "period_days": period_days,
+            "ask_rate": str(min(asks)),
+            "competitive_rate": str(competitive),
+            "traded_rate": str(traded_rate),
+            "snapshot_id": snapshot.snapshot_id,
+        }
+        bids = [
+            rate for level in snapshot.bids
+            if level.period == period_days and abs(_decimal(level.amount)) >= amount
+            and (rate := _decimal(level.rate)) >= target
+        ]
+        if bids:
+            return PriceDecision(max(bids), PriceBranch.TAKER,
+                                 {**evidence, "bid_rate": str(max(bids))})
+        if traded_rate > competitive:
+            return PriceDecision(target, PriceBranch.FOLLOW_TRADES, evidence)
+        signal_rate = _required_decimal(candidate.offer_rate, "offer_rate")
+        branch = PriceBranch.UNDERCUT if competitive >= signal_rate else PriceBranch.RAISE
+        return PriceDecision(target, branch, evidence)
 
 
 def _blocked(

@@ -177,6 +177,7 @@ from bfx_funding_bot.modules.live_validation.interest_ledger import (
 from bfx_funding_bot.modules.live_validation.regime import record_config_regime
 from bfx_funding_bot.modules.market._internal.book import FundingBookService, FundingBookStore
 from bfx_funding_bot.modules.market._internal.recorders.book_snapshot import BookSnapshotWriter
+from bfx_funding_bot.modules.market._internal.traded_rates import TradedRatePoller
 from bfx_funding_bot.modules.marketfeed.candle_writer import CandleWriter
 from bfx_funding_bot.modules.observability import alerts
 from bfx_funding_bot.modules.observability.bot_runs import BotRunRecord
@@ -763,6 +764,9 @@ async def build_daemon(  # noqa: C901, PLR0912, PLR0915
             client=auth_rest, ctx=account_ctx)
         if venue_wiring.credential_vault else None
     )
+    # What borrowers paid in the last hour: the rate new offers do not go under.
+    traded_rates = TradedRatePoller(
+        rest=bitfinex, symbols=sorted(configured_symbols(config.cells)), clock=now_ms_utc)
     deployment_reconciler = DeploymentReconciler(
         capital=capital.capital_authority,
         offers=managed_offers,
@@ -788,6 +792,7 @@ async def build_daemon(  # noqa: C901, PLR0912, PLR0915
         execution_policy=config.execution_policy,
         optimizer_fee_rate=config.optimizer_fee_rate,
         period_pricer=PeriodPricer(tick=Decimal("0.00000001")),
+        traded_rates=traded_rates,
         # Every decision names the build that made it: the revision and
         # image digest the deploy tool injected.
         audit_context_factory=_AuditContextFactory(
@@ -1115,7 +1120,7 @@ async def build_daemon(  # noqa: C901, PLR0912, PLR0915
         market_data=MarketDataRuntime(
             cells=config.cells, probe=probe, candle_q=candle_q, writer=writer,
             ws_client=ws_client, bitfinex=bitfinex, session_factory=session_factory,
-            book_snapshot_writer=book_snapshot_writer,
+            book_snapshot_writer=book_snapshot_writer, traded_rates=traded_rates,
         ),
         interest_ledger_sync=interest_ledger_sync,
         credit_history_sync=credit_history_sync,

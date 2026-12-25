@@ -223,3 +223,65 @@ def test_an_ask_that_cannot_be_undercut_by_a_positive_rate_is_not_followed() -> 
     )
     assert isinstance(result, PriceDecision)
     assert result.rate == Decimal("0.00018999")
+
+
+# --- New offers: no lower than what borrowers paid lately (ADR 2026-12-25) ---------------
+
+
+def _offer_price(*levels: FundingBookLevel, traded: str | None, signal: str = "0.00020"):
+    return _pricer().price_offer(
+        candidate=_decision(offer_rate=signal, offer_duration_days=2),
+        snapshot=_snapshot(*levels),
+        traded_rate=None if traded is None else Decimal(traded),
+    )
+
+
+def test_offer_goes_to_the_traded_rate_above_a_small_cheap_ask() -> None:
+    result = _offer_price(_level(rate=0.00012, amount=500, period=2), traded="0.00019")
+    assert isinstance(result, PriceDecision)
+    assert (result.rate, result.branch) == (Decimal("0.00019"), PriceBranch.FOLLOW_TRADES)
+    assert result.evidence["traded_rate"] == "0.00019"
+    assert result.evidence["competitive_rate"] == "0.00011999"
+
+
+def test_offer_stays_one_tick_under_an_ask_above_the_traded_rate() -> None:
+    result = _offer_price(_level(rate=0.00025, amount=500, period=2), traded="0.00019")
+    assert isinstance(result, PriceDecision)
+    assert (result.rate, result.branch) == (Decimal("0.00024999"), PriceBranch.UNDERCUT)
+
+
+def test_offer_takes_a_bid_at_the_bid_rate_when_it_pays_the_offer_price() -> None:
+    result = _offer_price(_level(rate=0.00012, amount=500, period=2),
+                          _level(rate=0.00021, amount=-500, period=2), traded="0.00019")
+    assert isinstance(result, PriceDecision)
+    assert (result.rate, result.branch) == (Decimal("0.00021"), PriceBranch.TAKER)
+
+
+def test_offer_ignores_a_bid_under_the_offer_price_even_above_the_signal() -> None:
+    result = _offer_price(_level(rate=0.00020, amount=500, period=2),
+                          _level(rate=0.00015, amount=-500, period=2),
+                          traded="0.00019", signal="0.00014")
+    assert isinstance(result, PriceDecision)
+    assert result.rate == Decimal("0.00019999")
+
+
+def test_offer_ignores_a_bid_too_small_for_it() -> None:
+    result = _offer_price(_level(rate=0.00012, amount=500, period=2),
+                          _level(rate=0.00021, amount=-99, period=2), traded="0.00019")
+    assert isinstance(result, PriceDecision)
+    assert result.branch is PriceBranch.FOLLOW_TRADES
+
+
+def test_without_a_traded_rate_the_offer_follows_the_book_but_takes_at_the_bid() -> None:
+    maker = _offer_price(_level(rate=0.00012, amount=500, period=2), traded=None)
+    taker = _offer_price(_level(rate=0.00026, amount=500, period=2),
+                         _level(rate=0.00022, amount=-500, period=2), traded=None)
+    assert isinstance(maker, PriceDecision) and isinstance(taker, PriceDecision)
+    assert (maker.rate, maker.branch) == (Decimal("0.00011999"), PriceBranch.RAISE)
+    assert (taker.rate, taker.branch) == (Decimal("0.00022"), PriceBranch.TAKER)
+
+
+def test_without_an_ask_the_traded_rate_alone_prices_nothing() -> None:
+    result = _offer_price(_level(rate=0.00015, amount=-500, period=2), traded="0.00019")
+    assert isinstance(result, BlockedExecution)
+    assert result.reason is BlockReason.INSUFFICIENT_PERIOD_DEPTH

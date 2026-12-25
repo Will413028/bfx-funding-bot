@@ -137,6 +137,12 @@ class BookUnavailable(StrEnum):
     VENUE_MAINTENANCE = "venue_maintenance"
 
 
+class TradedRateProvider(Protocol):
+    def rate(self, symbol: str, *, period_days: int, now_ms: int) -> Decimal | None:
+        """The rate borrowers paid lately for this period; None when it is not known."""
+        ...
+
+
 class FundingBookProvider(Protocol):
     def snapshot(self, symbol: str, *, now_ms: int) -> MarketSnapshot | None: ...
 

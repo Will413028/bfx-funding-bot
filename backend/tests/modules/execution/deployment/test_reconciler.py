@@ -499,7 +499,7 @@ def _build(*, exposure, quotes, safety_allowed=True, executor=None, safety=None,
            rate_optimizer: RateOptimizer | None = None,
            uncertain_symbols: set[str] | None = None,
            ledger: _FakeLedger | None = None, capital_ports=None,
-           long_tenor=None, envelope=None):
+           long_tenor=None, envelope=None, traded_rates=None):
     cells = [_cell("fUST", "a30"), _cell("fUST", "p2")]
     store = StandingQuoteStore(ttl_ms=3_900_000)
     for q in quotes:
@@ -536,7 +536,7 @@ def _build(*, exposure, quotes, safety_allowed=True, executor=None, safety=None,
             fill_model_provider=fill_model_provider,
         ),
         ladder=ladder,
-        long_tenor=long_tenor,
+        traded_rates=traded_rates, long_tenor=long_tenor,
         attempt_recorder=attempt_recorder,
         rate_optimizer=rate_optimizer,
         optimizer_fee_rate=optimizer_fee_rate,
@@ -709,6 +709,7 @@ async def test_optimizer_live_uses_selected_exact_period_rate_only_after_audit()
         fill_model_provider=_FillModelProvider(_fill_evidence()),
         optimizer_fee_rate=D("0.15"),
         optimizer_horizon_h=1,
+        traded_rates=_Traded("0.0009"),  # the optimizer path must not read it
     )
 
     await rec.deploy()
@@ -2163,6 +2164,46 @@ async def test_long_tenor_fallback_still_reports_a_block_of_the_offer_it_sends()
     blocked_days = [t["payload"]["decision_snapshot"]["offer_duration_days"]
                     for t in _triggers(diagnostics)]
     assert blocked_days == [2, 2]
+
+
+class _Traded:
+    """The traded rate for every period, so only the caller can keep it off a long offer."""
+
+    def __init__(self, rate: str) -> None:
+        self._rate = D(rate)
+
+    def rate(self, symbol: str, *, period_days: int, now_ms: int) -> Decimal | None:
+        return self._rate
+
+
+async def test_offers_go_out_at_the_traded_rate() -> None:
+    rec, ex, _ = _build_long(long_tenor=None, traded_rates=_Traded("0.00025"))
+    await rec.deploy()
+    assert [d.offer_rate for d in ex.submitted] == [D("0.00025"), D("0.00025")]
+
+
+async def test_the_traded_rate_changes_neither_the_long_tenor_choice_nor_its_price() -> None:
+    # 7-day ask 0.0003, 2-day ask 0.00018: a traded rate of 0.0005 as the 2-day price would
+    # refuse the long offer, and as its floor would raise it. The running measurement must
+    # see neither (registered 2026-11-22, conditions frozen).
+    rec, ex, audit = _build_long(traded_rates=_Traded("0.0005"))
+    await rec.deploy(long_tenor=_zero_exposure())
+    assert [(d.offer_duration_days, d.offer_rate) for d in ex.submitted] == [
+        (7, D("0.00029999")), (2, D("0.0005"))]
+    tenor = audit.all[0].model_evidence["optimizer"]["tenor"]
+    assert tenor["base_rate"] == "0.00017999"
+
+
+@pytest.mark.parametrize(("traded", "cancelled"), [("0.00025", []), ("0.00020", ["42"])])
+async def test_reprice_measures_an_offer_against_the_traded_rate(
+    traded: str, cancelled: list[str],
+) -> None:
+    # The 2-day book alone would price 0.00018 and cancel a 0.00025 offer.
+    canc = _FakeCanceller()
+    rec, _, _ = _build_long(exposure=D("570"), canceller=canc, reprice=_REPRICE_BOOK,
+                            long_tenor=None, traded_rates=_Traded(traded))
+    await rec.deploy(venue_offers=(_venue_offer("42", 0.00025),))
+    assert canc.cancelled == cancelled
 
 
 def test_long_tenor_refuses_quote_reference_reprice() -> None:

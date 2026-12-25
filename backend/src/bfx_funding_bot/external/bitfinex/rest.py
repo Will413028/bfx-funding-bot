@@ -14,6 +14,7 @@ from bfx_funding_bot.external.bitfinex.errors import (
 from bfx_funding_bot.external.bitfinex.funding_book_level import FundingBookLevel
 from bfx_funding_bot.external.bitfinex.funding_candle_row import FundingCandle
 from bfx_funding_bot.external.bitfinex.funding_stat_row import FundingStat
+from bfx_funding_bot.external.bitfinex.funding_trade_row import PublicFundingTrade
 from bfx_funding_bot.external.bitfinex.rate_limit import FundingRateLimiter
 
 logger = logging.getLogger(__name__)
@@ -227,6 +228,31 @@ class BitfinexREST:
                 ) from e
 
         return stats
+
+    async def get_funding_trades(
+        self, *, symbol: str, start: int, limit: int = 10_000
+    ) -> list[PublicFundingTrade]:
+        """Public funding trades from `start` (ms) on, newest first; at most 10000.
+
+        Endpoint: GET /v2/trades/f{sym}/hist?limit=N&start=MS. When more than `limit`
+        trades happened since `start`, the venue returns the newest ones.
+        """
+        sym = symbol[1:] if symbol.startswith("f") else symbol
+        resp = await self._get(f"/v2/trades/f{sym}/hist", {"limit": limit, "start": start})
+        if resp.status_code != 200:
+            raise BitfinexAPIError(
+                status_code=resp.status_code, message=resp.text, raw=None
+            )
+        try:
+            body = resp.json()
+        except json.JSONDecodeError as e:
+            raise BitfinexShapeError(f"invalid JSON: {e}") from e
+        if not isinstance(body, list) or not all(isinstance(row, list) for row in body):
+            raise BitfinexShapeError("funding trades: expected a list of lists")
+        try:
+            return [PublicFundingTrade.from_bitfinex(row) for row in body]
+        except ROW_CONVERSION_ERRORS as e:
+            raise BitfinexShapeError(f"funding trade parse failed: {e}") from e
 
     async def get_funding_book(
         self, *, symbol: str, length: int = 25
