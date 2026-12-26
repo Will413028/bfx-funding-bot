@@ -67,6 +67,16 @@ prior state：[2026-07-10-strategy-review-e2-enforce-and-chunking-verdict](2026-
 
 - 沒有 margin 的情況下，CI 跨 0 只代表證據不足，不代表兩臂等價；原文把「沒看到差異」寫成「不劣於」是把缺乏證據當成證據（2026-09-22 strategy-correctness plan 第 5 項指出）。代價：A/B 可能以 INCONCLUSIVE 結束而沒有可執行的產品結論，那時要靠更長窗口或更大資金，而不是換判讀規則。
 
+## Amendment（2026-12-26）
+
+### Amendment Decision
+
+- 撤回 D1 的子帳戶 FRR auto-renew A/B 實作與設定流程，刪除 `scripts/ab-frr-subaccount-wizard.sh`、`backend/scripts/report_ab_frr.py`、`backend/src/bfx_funding_bot/modules/live_validation/ab_frr.py` 與對應測試。
+
+### Amendment Rationale
+
+- owner 於 2026-12-26 決定不建立 Bitfinex 子帳戶也不額外入金，維持單一主帳戶現有資金運作。子帳戶 A/B 工具的必要條件（「在獨立子帳戶上運行 B 臂 FRR auto-renew」）不再成立，因此不留死碼；後續若要在單帳戶內量測或使用 FRR，回到原選項 B（in-bot `FRRDELTAVAR`）另行設計與審查。
+
 ## Related
 
 - 來源：本 ADR 即原始紀錄（2026-09-22 與 coding agent 討論當場拍板）。review 全文 §4：研究報告 2026-09-22-strategy-system-review（原文不在本 repo）。本 ADR 自含，來源消失仍可答「why C over A/B/D」。
