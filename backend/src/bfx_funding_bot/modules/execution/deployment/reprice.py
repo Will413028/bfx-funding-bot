@@ -19,7 +19,7 @@ ref_rate 依 `reference` 而定：
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from bfx_funding_bot.external.bitfinex.auth_rest import ActiveFundingOffer
@@ -28,6 +28,9 @@ REFERENCE_MODES = ("quote", "book")
 # The per-tick cancel budget when none is configured; the long-tenor withdrawal
 # (plan 2026-11-22 seven-day tenor, step 3) shares it with E1 and spends it first.
 DEFAULT_MAX_CANCELS_PER_TICK = 3
+# How long a step-down slot survives waiting for the cancelled offer's funds to
+# re-enter spendable on the next reconcile tick (ADR 2026-12-26).
+STEP_DOWN_TTL_MS = 15 * 60_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,15 +81,75 @@ def stale_offers_with_refs(
     ref_rate_by_offer: Mapping[str, float],
     now_ms: int,
     policy: RepricePolicy,
+    probe_offer_ids: Collection[str] = (),
 ) -> list[ActiveFundingOffer]:
     """Same predicate as `stale_offers`, but each offer is judged against its own
     reference (book mode prices per offer: period and remaining amount differ).
-    Offers without a reference are never stale — no evidence, no cancel."""
-    out = [
-        o for o in offers
-        if o.venue_offer_id in ref_rate_by_offer
-        and o.rate > ref_rate_by_offer[o.venue_offer_id] * (1.0 + policy.tolerance_pct)
-        and (now_ms - o.mts_created) >= policy.min_age_ms
-    ]
+    Offers without a reference are never stale — no evidence, no cancel.
+
+    Offers in `probe_offer_ids` (placed at p75 to probe upward demand, ADR 2026-12-26)
+    step down with zero tolerance once they reach `min_age_ms`: any rate strictly above
+    the current p50 reference is cancelled so the replacement can rest at p50.
+    """
+    probes = frozenset(probe_offer_ids)
+    out: list[ActiveFundingOffer] = []
+    for o in offers:
+        ref = ref_rate_by_offer.get(o.venue_offer_id)
+        if ref is None or (now_ms - o.mts_created) < policy.min_age_ms:
+            continue
+        threshold = ref if o.venue_offer_id in probes else ref * (1.0 + policy.tolerance_pct)
+        if o.rate > threshold:
+            out.append(o)
     out.sort(key=lambda o: o.rate, reverse=True)
     return out
+
+
+class ProbeStepDownTracker:
+    """In-memory tracker for 2-day p75 probe offers and their step-down slots.
+
+    Pure state (no I/O, explicit timestamps). Tracks which resting venue offers were
+    placed above the p50 base to probe p75 demand, and holds short-lived per-symbol
+    step-down slots after E1 cancels an offer so the replacement rests at p50 instead
+    of looping back to p75 (ADR 2026-12-26).
+    """
+
+    def __init__(self, *, ttl_ms: int = STEP_DOWN_TTL_MS) -> None:
+        self._ttl_ms = ttl_ms
+        self._probe_ids: set[str] = set()
+        self._step_down_slots: dict[str, list[int]] = {}
+
+    @property
+    def probe_offer_ids(self) -> frozenset[str]:
+        return frozenset(self._probe_ids)
+
+    def prune(self, *, live_offer_ids: Collection[str], now_ms: int) -> None:
+        """Drop probes no longer resting on the venue and expired step-down slots."""
+        self._probe_ids.intersection_update(live_offer_ids)
+        for symbol in list(self._step_down_slots):
+            live = [exp for exp in self._step_down_slots[symbol] if exp > now_ms]
+            if live:
+                self._step_down_slots[symbol] = live
+            else:
+                del self._step_down_slots[symbol]
+
+    def mark_probe(self, venue_offer_id: str) -> None:
+        self._probe_ids.add(venue_offer_id)
+
+    def mark_repriced(self, symbol: str, venue_offer_id: str, *, now_ms: int) -> None:
+        self._probe_ids.discard(venue_offer_id)
+        self._step_down_slots.setdefault(symbol, []).append(now_ms + self._ttl_ms)
+
+    def is_stepped_down(self, symbol: str, *, now_ms: int) -> bool:
+        return any(exp > now_ms for exp in self._step_down_slots.get(symbol, ()))
+
+    def consume_step_down(self, symbol: str, *, now_ms: int) -> bool:
+        slots = [exp for exp in self._step_down_slots.get(symbol, ()) if exp > now_ms]
+        if not slots:
+            self._step_down_slots.pop(symbol, None)
+            return False
+        slots.pop(0)
+        if slots:
+            self._step_down_slots[symbol] = slots
+        else:
+            self._step_down_slots.pop(symbol, None)
+        return True
