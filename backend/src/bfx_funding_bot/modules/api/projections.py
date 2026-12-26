@@ -1,7 +1,11 @@
 """Explicit ExchangeAccount projection read endpoints."""
 from __future__ import annotations
 
+import time
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bfx_funding_bot.modules.api.account_scope import ExchangeAccountContext, require_account_member
@@ -13,13 +17,18 @@ from bfx_funding_bot.modules.api.schemas import (
     ExecutionEventResponse,
     ExecutionsPage,
     ExecutionsPagination,
+    InterestPaymentResponse,
+    LoanResponse,
     OfferClaimResponse,
     PositionResponse,
 )
 from bfx_funding_bot.modules.ledger import ExecutionCursorError, Scope
+from bfx_funding_bot.modules.live_validation.tables import FundingInterestPaymentRow
 
 _ACTIVE_CLAIM_STATES = ("pending", "unknown", "claimed")
 _EXECUTIONS_LIMIT_CAP = 200
+_INTEREST_DAYS_CAP = 400
+_DAY_MS = 86_400_000
 
 
 def build_projections_router() -> APIRouter:
@@ -47,6 +56,50 @@ def build_projections_router() -> APIRouter:
                     last_reconciled_at=view.last_reconciled_at_ms,
                 )
                 for view in views
+        ])
+
+    @router.get("/exchange-accounts/{exchange_account_id}/loans")
+    async def account_loans(
+        context: Annotated[ExchangeAccountContext, Depends(require_account_member)],
+        session: Annotated[AsyncSession, Depends(get_session)],
+        models: Annotated[ReadModels, Depends(get_read_models)],
+    ) -> Envelope[list[LoanResponse]]:
+        views = await models.operator_reads.list_loans(session, Scope(context.exchange_account_id))
+        return Envelope(data=[
+                LoanResponse(
+                    loan_key=view.loan_key,
+                    symbol=view.symbol,
+                    amount=_dec_str(view.amount),
+                    rate=None if view.rate is None else _dec_str(view.rate),
+                    period_days=view.period_days,
+                    opened_at_ms=view.opened_at_ms,
+                )
+                for view in views
+        ])
+
+    @router.get("/exchange-accounts/{exchange_account_id}/interest")
+    async def account_interest(
+        context: Annotated[ExchangeAccountContext, Depends(require_account_member)],
+        session: Annotated[AsyncSession, Depends(get_session)],
+        days: Annotated[int, Query(ge=1, le=_INTEREST_DAYS_CAP)] = 62,
+    ) -> Envelope[list[InterestPaymentResponse]]:
+        """The payments of the last ``days`` times 24 hours, oldest first."""
+        rows = (await session.scalars(
+            select(FundingInterestPaymentRow)
+            .where(
+                FundingInterestPaymentRow.exchange_account_id == context.exchange_account_id,
+                FundingInterestPaymentRow.mts >= int(time.time() * 1000) - days * _DAY_MS,
+            )
+            .order_by(FundingInterestPaymentRow.mts, FundingInterestPaymentRow.ledger_id)
+        )).all()
+        return Envelope(data=[
+                InterestPaymentResponse(
+                    payment_id=str(row.ledger_id),
+                    currency=row.currency,
+                    paid_at_ms=row.mts,
+                    amount=_dec_str(row.amount),
+                )
+                for row in rows
         ])
 
     @router.get("/exchange-accounts/{exchange_account_id}/offers")

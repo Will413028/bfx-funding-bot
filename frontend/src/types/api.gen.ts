@@ -128,6 +128,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/exchange-accounts/{exchange_account_id}/loans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Account Loans */
+        get: operations["account_loans_api_v1_exchange_accounts__exchange_account_id__loans_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/exchange-accounts/{exchange_account_id}/interest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Account Interest
+         * @description The payments of the last ``days`` times 24 hours, oldest first.
+         */
+        get: operations["account_interest_api_v1_exchange_accounts__exchange_account_id__interest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/exchange-accounts/{exchange_account_id}/offers": {
         parameters: {
             query?: never;
@@ -247,6 +284,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/exchange-accounts/{exchange_account_id}/trading-control/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request Resume */
+        post: operations["request_resume_api_v1_exchange_accounts__exchange_account_id__trading_control_resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/exchange-accounts/{exchange_account_id}/trading-control/currencies/{symbol}/disable": {
         parameters: {
             query?: never;
@@ -258,6 +312,23 @@ export interface paths {
         put?: never;
         /** Request Currency Disable */
         post: operations["request_currency_disable_api_v1_exchange_accounts__exchange_account_id__trading_control_currencies__symbol__disable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/exchange-accounts/{exchange_account_id}/trading-control/currencies/{symbol}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request Currency Enable */
+        post: operations["request_currency_enable_api_v1_exchange_accounts__exchange_account_id__trading_control_currencies__symbol__enable_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -516,23 +587,6 @@ export interface components {
             /** Reason */
             reason: string;
         };
-        /** CurrencyDisableRequested */
-        CurrencyDisableRequested: {
-            /** Request Id */
-            request_id: string;
-            /** Symbol */
-            symbol: string;
-            /**
-             * Action
-             * @constant
-             */
-            action: "disable";
-            /**
-             * State
-             * @constant
-             */
-            state: "requested";
-        };
         /**
          * CurrencyPolicy
          * @description A currency with an applied policy; an unreadable one has ``policy_error`` and nulls.
@@ -579,6 +633,23 @@ export interface components {
             /** Outcome Reason */
             outcome_reason: string | null;
         };
+        /** CurrencyRequested */
+        CurrencyRequested: {
+            /** Request Id */
+            request_id: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "enable" | "disable";
+            /**
+             * State
+             * @constant
+             */
+            state: "requested";
+        };
         /** DeployedBuild */
         DeployedBuild: {
             /** Backend Digest */
@@ -623,21 +694,17 @@ export interface components {
         Envelope_AccountConfigDraftResponse_: {
             data: components["schemas"]["AccountConfigDraftResponse"];
         };
-        /** Envelope[CurrencyDisableRequested] */
-        Envelope_CurrencyDisableRequested_: {
-            data: components["schemas"]["CurrencyDisableRequested"];
-        };
         /** Envelope[CurrencyRequest] */
         Envelope_CurrencyRequest_: {
             data: components["schemas"]["CurrencyRequest"];
         };
+        /** Envelope[CurrencyRequested] */
+        Envelope_CurrencyRequested_: {
+            data: components["schemas"]["CurrencyRequested"];
+        };
         /** Envelope[FundingStatus] */
         Envelope_FundingStatus_: {
             data: components["schemas"]["FundingStatus"];
-        };
-        /** Envelope[KillRequested] */
-        Envelope_KillRequested_: {
-            data: components["schemas"]["KillRequested"];
         };
         /** Envelope[ProfileResponse] */
         Envelope_ProfileResponse_: {
@@ -655,6 +722,10 @@ export interface components {
         Envelope_TradingControlRequest_: {
             data: components["schemas"]["TradingControlRequest"];
         };
+        /** Envelope[TradingControlRequested] */
+        Envelope_TradingControlRequested_: {
+            data: components["schemas"]["TradingControlRequested"];
+        };
         /** Envelope[UncertaintyResponse] */
         Envelope_UncertaintyResponse_: {
             data: components["schemas"]["UncertaintyResponse"];
@@ -668,6 +739,16 @@ export interface components {
         Envelope_list_ExchangeAccountResponse__: {
             /** Data */
             data: components["schemas"]["ExchangeAccountResponse"][];
+        };
+        /** Envelope[list[InterestPaymentResponse]] */
+        Envelope_list_InterestPaymentResponse__: {
+            /** Data */
+            data: components["schemas"]["InterestPaymentResponse"][];
+        };
+        /** Envelope[list[LoanResponse]] */
+        Envelope_list_LoanResponse__: {
+            /** Data */
+            data: components["schemas"]["LoanResponse"][];
         };
         /** Envelope[list[OfferClaimResponse]] */
         Envelope_list_OfferClaimResponse__: {
@@ -786,20 +867,38 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** KillRequested */
-        KillRequested: {
-            /** Request Id */
-            request_id: string;
-            /**
-             * Action
-             * @constant
-             */
-            action: "kill";
-            /**
-             * State
-             * @constant
-             */
-            state: "requested";
+        /**
+         * InterestPaymentResponse
+         * @description One interest payment into the funding wallet, net of the venue's fee.
+         */
+        InterestPaymentResponse: {
+            /** Paymentid */
+            paymentId: string;
+            /** Currency */
+            currency: string;
+            /** Paidatms */
+            paidAtMs: number;
+            /** Amount */
+            amount: string;
+        };
+        /**
+         * LoanResponse
+         * @description One loan in force. ``rate`` is per day; it ends ``periodDays`` after ``openedAtMs`` at
+         *     the latest, because a borrower may return it early.
+         */
+        LoanResponse: {
+            /** Loankey */
+            loanKey: string;
+            /** Symbol */
+            symbol: string;
+            /** Amount */
+            amount: string;
+            /** Rate */
+            rate: string | null;
+            /** Perioddays */
+            periodDays: number | null;
+            /** Openedatms */
+            openedAtMs: number | null;
         };
         /**
          * OfferClaimResponse
@@ -968,6 +1067,21 @@ export interface components {
             processed_at_ms: number | null;
             /** Outcome Reason */
             outcome_reason: string | null;
+        };
+        /** TradingControlRequested */
+        TradingControlRequested: {
+            /** Request Id */
+            request_id: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "resume" | "kill";
+            /**
+             * State
+             * @constant
+             */
+            state: "requested";
         };
         /** TradingStateView */
         TradingStateView: {
@@ -1347,6 +1461,70 @@ export interface operations {
             };
         };
     };
+    account_loans_api_v1_exchange_accounts__exchange_account_id__loans_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exchange_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_list_LoanResponse__"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    account_interest_api_v1_exchange_accounts__exchange_account_id__interest_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                exchange_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_list_InterestPaymentResponse__"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     account_offers_api_v1_exchange_accounts__exchange_account_id__offers_get: {
         parameters: {
             query?: {
@@ -1566,7 +1744,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Envelope_KillRequested_"];
+                    "application/json": components["schemas"]["Envelope_TradingControlRequested_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_resume_api_v1_exchange_accounts__exchange_account_id__trading_control_resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exchange_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControlBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_TradingControlRequested_"];
                 };
             };
             /** @description Validation Error */
@@ -1602,7 +1815,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Envelope_CurrencyDisableRequested_"];
+                    "application/json": components["schemas"]["Envelope_CurrencyRequested_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_currency_enable_api_v1_exchange_accounts__exchange_account_id__trading_control_currencies__symbol__enable_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+                exchange_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControlBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_CurrencyRequested_"];
                 };
             };
             /** @description Validation Error */

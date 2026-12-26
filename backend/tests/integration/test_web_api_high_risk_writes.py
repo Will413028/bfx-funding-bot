@@ -1,9 +1,8 @@
-"""The web API loses its high-risk writes (9c-2b) on real PostgreSQL roles.
+"""Who may queue the high-risk operator requests (9c-2b, b8e2c5a1f647), on real PostgreSQL roles.
 
-Resume and enable may be queued only by the table owner (migrations, owner scripts) and
-``bfx_operator`` (the CLI): a trigger with an allowlist, so any other role holding the
-request columns' INSERT -- ``bfx_webapi`` today, one added later -- is refused. Kill and
-disable stay with the web API. Adjudications and credential writes are taken away from the
+Resume and enable may be queued by the table owner (migrations, owner scripts),
+``bfx_operator`` (the CLI) and ``bfx_webapi`` (ADR 2026-12-27): a trigger with an allowlist,
+so any other role holding the request columns' INSERT is refused. Adjudications and credential writes are taken away from the
 web API by REVOKE, and an active credential always names its Bitfinex user (a CHECK), which
 the migration asserts of the existing rows before adding it.
 
@@ -12,11 +11,8 @@ trigger's message, not the error code.
 
 Mutations (one at a time; revert after each), from the 9c-2b implementation plan:
 
-* drop the ``trading_control_requests`` trigger: ``test_the_web_api_may_kill_but_not_resume``
-  fails;
-* make the trigger refuse only ``bfx_webapi``: ``test_the_trigger_is_an_allowlist`` fails;
-* drop the ``capital_policy_requests`` trigger: ``test_the_web_api_may_disable_but_not_enable``
-  fails;
+* drop either trigger, or let any role through it: ``test_the_trigger_is_an_allowlist`` fails;
+* take ``bfx_webapi`` off the allowlist: ``test_the_web_api_may_resume_and_enable`` fails;
 * keep the web API's UPDATE (or its adjudication INSERT): ``test_the_web_api_cannot_write_
   credentials_or_adjudications`` fails, and so does the privilege allowlist;
 * drop the CHECK: ``test_an_active_credential_always_names_its_user`` fails;
@@ -40,7 +36,7 @@ pytestmark = pytest.mark.integration
 
 _BEFORE = "1d34a3306e02"
 _ACCOUNT = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
-_TRIGGER_MESSAGE = "may be requested only through the operator CLI"
+_TRIGGER_MESSAGE = "may be requested only by the operator CLI or the web API"
 _WRITER = "bfx_test_writer"
 _CREDENTIALS = "exchange_account_credentials"
 _ADJUDICATIONS = "uncertainty_resolution_requests"
@@ -127,14 +123,11 @@ def _has(engine, sql: str, **params) -> bool:
         return bool(conn.scalar(text(sql), params))
 
 
-def test_the_web_api_may_kill_but_not_resume(head) -> None:
-    _refused(head, "bfx_webapi", _trading(1, "resume"), _TRIGGER_MESSAGE)
+def test_the_web_api_may_resume_and_enable(head) -> None:
+    _as(head, "bfx_webapi", _trading(1, "resume"))
     _as(head, "bfx_webapi", _trading(2, "kill"))
-
-
-def test_the_web_api_may_disable_but_not_enable(head) -> None:
-    _refused(head, "bfx_webapi", _currency(1, "enable"), _TRIGGER_MESSAGE)
-    _as(head, "bfx_webapi", _currency(2, "disable"))
+    _as(head, "bfx_webapi", _currency(3, "enable"))
+    _as(head, "bfx_webapi", _currency(4, "disable"))
 
 
 def test_the_operator_cli_may_resume_and_enable(head) -> None:
@@ -149,8 +142,8 @@ def test_the_owner_may_resume_and_enable(head) -> None:
 
 
 def test_the_trigger_is_an_allowlist(head) -> None:
-    """A role that is neither the owner nor ``bfx_operator``, with the web API's kill and
-    disable grants, is refused resume and enable too: not only ``bfx_webapi`` is."""
+    """A role that is neither the owner, ``bfx_operator`` nor ``bfx_webapi`` is refused resume
+    and enable, even with the INSERT grants kill and disable need."""
     with head.begin() as conn:
         conn.exec_driver_sql(f"DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE "
                              f"rolname='{_WRITER}') THEN CREATE ROLE {_WRITER}; END IF; END $$")

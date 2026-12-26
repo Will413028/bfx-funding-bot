@@ -1,6 +1,6 @@
 {
   "suppressions": {
-    "noqa": 741,
+    "noqa": 737,
     "ruff: ignore": 2,
     "type: ignore": 274,
     "pyright: ignore": 0,
