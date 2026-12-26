@@ -293,7 +293,14 @@ def test_without_a_traded_rate_the_offer_is_priced_off_the_book() -> None:
                          _level(rate=0.00022, amount=-500, period=2), traded=None)
     assert isinstance(maker, PriceDecision) and isinstance(taker, PriceDecision)
     assert (maker.rate, maker.branch) == (Decimal("0.00011999"), PriceBranch.RAISE)
-    assert (taker.rate, taker.branch) == (Decimal("0.0002"), PriceBranch.TAKER)
+    # Not at the signal, which may be far under a market that already pays more.
+    assert (taker.rate, taker.branch) == (Decimal("0.00025999"), PriceBranch.UNDERCUT)
+
+
+def test_without_a_traded_rate_or_an_ask_a_bid_takes_at_the_signal() -> None:
+    result = _offer_price(_level(rate=0.00022, amount=-500, period=2), traded=None)
+    assert isinstance(result, PriceDecision)
+    assert (result.rate, result.branch) == (Decimal("0.0002"), PriceBranch.TAKER)
 
 
 def test_without_an_ask_the_traded_rate_alone_prices_nothing() -> None:
