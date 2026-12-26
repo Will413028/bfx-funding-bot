@@ -455,9 +455,10 @@ class DeploymentReconciler:
         # RepricePolicy is configured (self._reprice is not None); otherwise
         # ignored — byte-identical to pre-E1 behavior.
         now = self._clock()
-        self._probe_tracker.prune(
-            live_offer_ids={o.venue_offer_id for o in venue_offers}, now_ms=now,
-        )
+        if self._reprice is not None:
+            self._probe_tracker.prune(
+                live_offer_ids={o.venue_offer_id for o in venue_offers}, now_ms=now,
+            )
         tick = _Tick(
             now=now, reconcile_id=f"reconcile:{now}", venue_offers=venue_offers,
             long_tenor=long_tenor,
