@@ -90,3 +90,27 @@ async def test_a_read_that_never_answers_is_given_up(monkeypatch) -> None:
     poller = _poller(_Silent(), [HOUR])
     await asyncio.wait_for(poller.poll(), timeout=1)
     assert poller.rate("fUST", period_days=2, now_ms=HOUR) is None
+
+
+async def test_probe_rate_is_linear_interpolated_p75_of_two_day_trades() -> None:
+    # Sorted 2-day rates: [0.0001, 0.0002, 0.0004, 0.0008] -> n=4, pos=0.75*3=2.25
+    # p75 = 0.0004 + 0.25 * (0.0008 - 0.0004) = 0.0005; p50 = 0.0003.
+    rest = _Rest([
+        _trade("0.0008"), _trade("0.0001"), _trade("0.0004"), _trade("0.0002"),
+        _trade("0.09", period=30),
+    ])
+    poller = _poller(rest, [10 * HOUR])
+    await poller.poll()
+    assert poller.rate("fUST", period_days=2, now_ms=10 * HOUR) == Decimal("0.0003")
+    assert poller.probe_rate("fUST", period_days=2, now_ms=10 * HOUR) == Decimal("0.0005")
+    assert poller.probe_rate("fUST", period_days=7, now_ms=10 * HOUR) is None
+    assert poller.probe_rate("fUSD", period_days=2, now_ms=10 * HOUR) is None
+    # Stale after 5 minutes, same as median.
+    assert poller.probe_rate("fUST", period_days=2, now_ms=10 * HOUR + 300_000) == Decimal("0.0005")
+    assert poller.probe_rate("fUST", period_days=2, now_ms=10 * HOUR + 300_001) is None
+
+
+async def test_probe_rate_is_none_with_fewer_than_three_trades() -> None:
+    poller = _poller(_Rest([_trade("0.0002"), _trade("0.0005")]), [10 * HOUR])
+    await poller.poll()
+    assert poller.probe_rate("fUST", period_days=2, now_ms=10 * HOUR) is None

@@ -139,7 +139,11 @@ class BookUnavailable(StrEnum):
 
 class TradedRateProvider(Protocol):
     def rate(self, symbol: str, *, period_days: int, now_ms: int) -> Decimal | None:
-        """The rate borrowers paid lately for this period; None when it is not known."""
+        """The median rate borrowers paid lately for this period; None when unavailable."""
+        ...
+
+    def probe_rate(self, symbol: str, *, period_days: int, now_ms: int) -> Decimal | None:
+        """The upper-quartile (p75) rate borrowers paid lately for this period; None when unavailable."""
         ...
 
 

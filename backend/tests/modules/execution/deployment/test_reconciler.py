@@ -2169,11 +2169,15 @@ async def test_long_tenor_fallback_still_reports_a_block_of_the_offer_it_sends()
 class _Traded:
     """The traded rate for every period, so only the caller can keep it off a long offer."""
 
-    def __init__(self, rate: str | None) -> None:
+    def __init__(self, rate: str | None, *, probe: str | None = None) -> None:
         self._rate = None if rate is None else D(rate)
+        self._probe = self._rate if probe is None else D(probe)
 
     def rate(self, symbol: str, *, period_days: int, now_ms: int) -> Decimal | None:
         return self._rate
+
+    def probe_rate(self, symbol: str, *, period_days: int, now_ms: int) -> Decimal | None:
+        return self._probe
 
 
 async def test_offers_go_out_at_the_traded_rate() -> None:
@@ -2207,6 +2211,272 @@ async def test_reprice_measures_an_offer_against_the_traded_rate(
                             long_tenor=None, traded_rates=_Traded(traded))
     await rec.deploy(venue_offers=(_venue_offer("42", 0.00025),))
     assert canc.cancelled == cancelled
+
+
+class _SeqIdExecutor(_FakeExecutor):
+    """Assigns sequential venue_offer_ids (offer-1, offer-2, ...) to acks."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._next_id = 0
+
+    async def submit(self, decision, ctx) -> SubmittedOrder:
+        await super().submit(decision, ctx)
+        self._next_id += 1
+        return SubmittedOrder(outcome=SubmitAcknowledged(f"offer-{self._next_id}"))
+
+
+def _build_probe(
+    *,
+    clock: list[int],
+    traded_rates: _Traded,
+    exposure: Decimal | None = None,
+    executor: _FakeExecutor | None = None,
+    canceller: _FakeCanceller | None = None,
+    reprice: RepricePolicy | None = _REPRICE_BOOK,
+    long_tenor=None,
+):
+    ledger = _FakeLedger(D("370") if exposure is None else exposure)
+    ex = executor if executor is not None else _SeqIdExecutor()
+    canc = canceller if canceller is not None else _FakeCanceller()
+    rec, _, audit = _build_long(
+        ledger=ledger, executor=ex, canceller=canc, reprice=reprice,
+        long_tenor=long_tenor, traded_rates=traded_rates,
+    )
+    rec._clock = lambda: clock[0]
+    rec._funding_rules = FixedRules(clock=lambda: clock[0])
+    store = StandingQuoteStore(ttl_ms=10_000_000)
+    store.update(_post_quote("fUST_a30"))
+    store.update(_post_quote("fUST_p2"))
+    rec._store = store
+    return rec, ex, audit, canc, ledger
+
+
+async def test_new_2d_offer_probes_at_p75_then_steps_down_to_p50_after_30_min() -> None:
+    # p50=0.00025, p75=0.000265 (+6%, strictly inside E1's normal 10% tolerance!).
+    # Tick 1 (t=0): fresh offer probes at p75=0.000265 and is tracked as a probe.
+    # Tick 2 (t=20m): probe < 30m -> NOT cancelled.
+    # Tick 3 (t=30m): probe >= 30m and 0.000265 > p50 (0.00025) -> cancelled by E1!
+    # Tick 4 (t=31m): replacement offer uses step-down slot -> rests at p50=0.00025 (no loop!).
+    # Tick 5 (t=62m): replacement filled, fresh money arrives -> probes p75=0.000265 again!
+    clock = [1_000]
+    rec, ex, audit, canc, ledger = _build_probe(
+        clock=clock, traded_rates=_Traded("0.00025", probe="0.000265"),
+    )
+
+    # Tick 1: fresh money -> probes at p75.
+    await rec.deploy()
+    assert len(ex.submitted) == 1
+    assert ex.submitted[0].offer_rate == D("0.000265")
+    assert audit.all[0].model_evidence["optimizer"]["traded_rate_mode"] == "probe_p75"
+    probe_id = "offer-1"
+
+    # Tick 2 (20 min later): still resting -> too young for 30-min step-down.
+    placed_at = clock[0]
+    clock[0] = placed_at + 1_200_000
+    resting_probe = ActiveFundingOffer(
+        venue_offer_id=probe_id, symbol="fUST", amount=D("200"), rate=0.000265,
+        period_days=2, mts_created=placed_at, status="ACTIVE",
+    )
+    ledger._e = D("570")
+    await rec.deploy(venue_offers=(resting_probe,))
+    assert canc.cancelled == []
+
+    # Tick 3 (30 min later): probe >= 30 min and > p50 -> E1 steps it down (0% tolerance).
+    clock[0] = placed_at + 1_800_000
+    await rec.deploy(venue_offers=(resting_probe,))
+    assert canc.cancelled == [probe_id]
+
+    # Tick 4 (31 min later): funds returned -> replacement MUST go out at p50, not p75.
+    clock[0] = placed_at + 1_860_000
+    ledger._e = D("370")
+    await rec.deploy(venue_offers=())
+    assert len(ex.submitted) == 2
+    assert ex.submitted[1].offer_rate == D("0.00025")
+    assert audit.all[1].model_evidence["optimizer"]["traded_rate_mode"] == "step_down_p50"
+
+    # Tick 5 (next fresh lend after replacement filled): probes at p75 again.
+    clock[0] = placed_at + 3_720_000
+    await rec.deploy(venue_offers=())
+    assert len(ex.submitted) == 3
+    assert ex.submitted[2].offer_rate == D("0.000265")
+    assert audit.all[2].model_evidence["optimizer"]["traded_rate_mode"] == "probe_p75"
+
+
+async def test_no_p75_probe_when_book_reprice_is_disabled_or_missing() -> None:
+    # Fail-closed (ADR 2026-12-26 D1): without book-mode E1 reprice, stay at p50.
+    disabled = RepricePolicy(False, 0.10, 1_800_000, 3, reference="book")
+    quote_ref = RepricePolicy(True, 0.10, 1_800_000, 3, reference="quote")
+    for rep, canc in ((None, None), (disabled, _FakeCanceller()), (quote_ref, _FakeCanceller()),
+                      (_REPRICE_BOOK, None)):
+        rec, ex, audit = _build_long(
+            exposure=D("370"), canceller=canc, reprice=rep, long_tenor=None,
+            traded_rates=_Traded("0.00025", probe="0.00030"),
+        )
+        await rec.deploy()
+        assert [d.offer_rate for d in ex.submitted] == [D("0.00025")]
+        assert audit.all[0].model_evidence["optimizer"]["traded_rate_mode"] == "base_p50"
+
+
+async def test_calm_market_p75_equal_p50_is_not_tagged_as_probe() -> None:
+    # When p75 == p50, offer is base_p50 (not probe_p75), so E1 uses normal 10% tolerance.
+    clock = [1_000]
+    rec, ex, audit, canc, ledger = _build_probe(
+        clock=clock, traded_rates=_Traded("0.00025", probe="0.00025"),
+    )
+    await rec.deploy()
+    assert ex.submitted[0].offer_rate == D("0.00025")
+    assert audit.all[0].model_evidence["optimizer"]["traded_rate_mode"] == "base_p50"
+
+    # Market ticks down 4% to p50=0.00024: within 10% tolerance -> NOT cancelled.
+    placed_at = clock[0]
+    clock[0] = placed_at + 1_800_000
+    rec._traded_rates = _Traded("0.00024", probe="0.00024")
+    ledger._e = D("570")
+    resting = ActiveFundingOffer(
+        venue_offer_id="offer-1", symbol="fUST", amount=D("200"), rate=0.00025,
+        period_days=2, mts_created=placed_at, status="ACTIVE",
+    )
+    await rec.deploy(venue_offers=(resting,))
+    assert canc.cancelled == []
+
+
+async def test_probe_not_cancelled_when_market_rises_to_or_above_probe_rate() -> None:
+    # If p50 catches up to the resting probe by 30m, keep the offer resting (ADR D2).
+    clock = [1_000]
+    rec, ex, _, canc, ledger = _build_probe(
+        clock=clock, traded_rates=_Traded("0.00025", probe="0.000265"),
+    )
+    await rec.deploy()
+    assert ex.submitted[0].offer_rate == D("0.000265")
+
+    placed_at = clock[0]
+    clock[0] = placed_at + 1_800_000
+    rec._traded_rates = _Traded("0.000265", probe="0.00028")
+    ledger._e = D("570")
+    resting = ActiveFundingOffer(
+        venue_offer_id="offer-1", symbol="fUST", amount=D("200"), rate=0.000265,
+        period_days=2, mts_created=placed_at, status="ACTIVE",
+    )
+    await rec.deploy(venue_offers=(resting,))
+    assert canc.cancelled == []
+
+
+async def test_rejected_submit_does_not_consume_step_down_slot() -> None:
+    class _RejectOnceExecutor(_SeqIdExecutor):
+        def __init__(self) -> None:
+            super().__init__()
+            self.reject_next = False
+
+        async def submit(self, decision, ctx) -> SubmittedOrder:
+            if self.reject_next:
+                self.reject_next = False
+                return SubmittedOrder(outcome=SubmitRejected("venue_busy", False))
+            return await super().submit(decision, ctx)
+
+    clock = [1_000]
+    ex = _RejectOnceExecutor()
+    rec, _, audit, canc, ledger = _build_probe(
+        clock=clock, exposure=D("570"), executor=ex,
+        traded_rates=_Traded("0.00020", probe="0.00026"),
+    )
+    # Trigger an E1 cancel to create a step-down slot.
+    await rec.deploy(venue_offers=(_venue_offer("42", 0.00025),))
+    assert canc.cancelled == ["42"]
+
+    # Next tick: submit rejected -> slot must NOT be consumed.
+    clock[0] += 90_000
+    ledger._e = D("370")
+    ex.reject_next = True
+    await rec.deploy(venue_offers=())
+    assert ex.submitted == []
+
+    # Following tick: replacement still uses step-down p50!
+    clock[0] += 90_000
+    await rec.deploy(venue_offers=())
+    assert [d.offer_rate for d in ex.submitted] == [D("0.00020")]
+    assert audit.all[-1].model_evidence["optimizer"]["traded_rate_mode"] == "step_down_p50"
+
+
+async def test_unknown_submit_consumes_step_down_slot() -> None:
+    class _UnknownOnceExecutor(_SeqIdExecutor):
+        def __init__(self) -> None:
+            super().__init__()
+            self.unknown_next = False
+
+        async def submit(self, decision, ctx) -> SubmittedOrder:
+            if self.unknown_next:
+                self.unknown_next = False
+                return SubmittedOrder(outcome=SubmitOutcomeUnknown("timeout", True))
+            return await super().submit(decision, ctx)
+
+    clock = [1_000]
+    ex = _UnknownOnceExecutor()
+    rec, _, audit, canc, ledger = _build_probe(
+        clock=clock, exposure=D("570"), executor=ex,
+        traded_rates=_Traded("0.00020", probe="0.00026"),
+    )
+    await rec.deploy(venue_offers=(_venue_offer("42", 0.00025),))
+    assert canc.cancelled == ["42"]
+
+    # Next tick: step-down offer sent at p50, outcome UNKNOWN -> slot consumed.
+    clock[0] += 90_000
+    ledger._e = D("370")
+    ex.unknown_next = True
+    await rec.deploy(venue_offers=())
+    assert audit.all[-1].model_evidence["optimizer"]["traded_rate_mode"] == "step_down_p50"
+
+    # Following tick (once resolved): fresh offer probes at p75 again.
+    clock[0] += 90_000
+    await rec.deploy(venue_offers=())
+    assert [d.offer_rate for d in ex.submitted] == [D("0.00026")]
+    assert audit.all[-1].model_evidence["optimizer"]["traded_rate_mode"] == "probe_p75"
+
+
+async def test_multi_offer_tick_uses_one_step_down_slot_then_probes_second_offer() -> None:
+    clock = [1_000]
+    rec, ex, audit, canc, ledger = _build_probe(
+        clock=clock, exposure=D("570"),
+        traded_rates=_Traded("0.00020", probe="0.00026"),
+    )
+    # One E1 cancel creates exactly one step-down slot.
+    await rec.deploy(venue_offers=(_venue_offer("42", 0.00025),))
+    assert canc.cancelled == ["42"]
+
+    # Next tick has room for 2 fills (exposure=0, cap=570): 1st steps down, 2nd probes p75.
+    clock[0] += 90_000
+    ledger._e = D("0")
+    await rec.deploy(venue_offers=())
+    assert [d.offer_rate for d in ex.submitted] == [D("0.00020"), D("0.00026")]
+    assert [a.model_evidence["optimizer"]["traded_rate_mode"] for a in audit.all] == [
+        "step_down_p50", "probe_p75",
+    ]
+
+
+async def test_missing_traded_rate_records_book_only_and_never_probes() -> None:
+    clock = [1_000]
+    rec, ex, audit, _, _ = _build_probe(
+        clock=clock, traded_rates=_Traded(None),
+    )
+    await rec.deploy()
+    assert [d.offer_rate for d in ex.submitted] == [D("0.00017999")]
+    assert audit.all[0].model_evidence["optimizer"]["traded_rate_mode"] == "book_only"
+
+
+async def test_p75_probe_does_not_affect_long_tenor_choice_or_price() -> None:
+    # 7-day offer stays on PeriodPricer.price (book only, no traded_rate_mode key);
+    # 2-day offer in the same tick still probes p75.
+    clock = [1_000]
+    rec, ex, audit, _, _ = _build_probe(
+        clock=clock, exposure=D("0"), long_tenor=_long_policy(),
+        traded_rates=_Traded("0.00025", probe="0.00040"),
+    )
+    await rec.deploy(long_tenor=_zero_exposure())
+    assert [(d.offer_duration_days, d.offer_rate) for d in ex.submitted] == [
+        (7, D("0.00029999")), (2, D("0.00040")),
+    ]
+    assert "traded_rate_mode" not in audit.all[0].model_evidence["optimizer"]
+    assert audit.all[1].model_evidence["optimizer"]["traded_rate_mode"] == "probe_p75"
 
 
 def test_long_tenor_refuses_quote_reference_reprice() -> None:

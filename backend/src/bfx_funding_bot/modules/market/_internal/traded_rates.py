@@ -1,11 +1,12 @@
-"""What borrowers paid lately: the median rate of the last hour's public trades.
+"""What borrowers paid lately: median (p50) and upper-quartile (p75) of the last hour's trades.
 
-New 2-day offers are priced no lower than this (ADR 2026-12-25). The lowest ask alone
-is a poor price: it is often one small offer that borrowers clear within seconds.
+New 2-day offers probe at p75 for 30 minutes when book-mode E1 reprice is active, and
+step down to p50 if unfilled (ADR 2026-12-26). Base pricing and E1 reprice use p50
+(ADR 2026-12-25).
 
-Polled over REST once a minute and kept in memory. Every failure only makes the rate
-unavailable once the last good one is too old, and the offer is then priced off the
-book as before.
+Polled over REST once a minute and kept in memory. Every failure only makes the rates
+unavailable once the last good reading is too old, and offers then price off the book
+as before.
 """
 from __future__ import annotations
 
@@ -41,8 +42,19 @@ class _RestProtocol(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class _Reading:
-    rate: Decimal | None  # None: too few trades in the window
+    rate: Decimal | None        # p50 median; None when too few trades in the window
+    probe_rate: Decimal | None  # p75 upper quartile; None when too few trades in the window
     read_at_ms: int
+
+
+def _percentile_75(rates: Sequence[Decimal]) -> Decimal:
+    """Exact linear-interpolated 75th percentile (matches numpy.percentile(..., 75))."""
+    ordered = sorted(rates)
+    pos_4 = 3 * (len(ordered) - 1)
+    lo, rem = divmod(pos_4, 4)
+    if rem == 0:
+        return ordered[lo]
+    return ordered[lo] + (ordered[lo + 1] - ordered[lo]) * Decimal(rem) / Decimal(4)
 
 
 class TradedRatePoller:
@@ -54,12 +66,21 @@ class TradedRatePoller:
         self._clock = clock
         self._readings: dict[str, _Reading] = {}
 
-    def rate(self, symbol: str, *, period_days: int, now_ms: int) -> Decimal | None:
-        """The median rate, or None when it is not for this period, too old or too thin."""
+    def _fresh_reading(self, symbol: str, *, period_days: int, now_ms: int) -> _Reading | None:
         reading = self._readings.get(symbol)
         if period_days != PERIOD_DAYS or reading is None:
             return None
-        return reading.rate if now_ms - reading.read_at_ms <= MAX_AGE_MS else None
+        return reading if now_ms - reading.read_at_ms <= MAX_AGE_MS else None
+
+    def rate(self, symbol: str, *, period_days: int, now_ms: int) -> Decimal | None:
+        """The median (p50) rate, or None when not for this period, too old or too thin."""
+        reading = self._fresh_reading(symbol, period_days=period_days, now_ms=now_ms)
+        return None if reading is None else reading.rate
+
+    def probe_rate(self, symbol: str, *, period_days: int, now_ms: int) -> Decimal | None:
+        """The upper-quartile (p75) rate, or None when not for this period, too old or too thin."""
+        reading = self._fresh_reading(symbol, period_days=period_days, now_ms=now_ms)
+        return None if reading is None else reading.probe_rate
 
     async def poll(self) -> None:
         """Read every symbol once; a failed read keeps the previous reading."""
@@ -73,8 +94,12 @@ class TradedRatePoller:
                 log.warning("traded_rate_unavailable symbol=%s error=%r", symbol, exc)
                 continue
             rates = [trade.rate for trade in trades if trade.period == PERIOD_DAYS]
-            self._readings[symbol] = _Reading(
-                median(rates) if len(rates) >= MIN_TRADES else None, asked_at)
+            if len(rates) >= MIN_TRADES:
+                self._readings[symbol] = _Reading(
+                    median(rates), _percentile_75(rates), asked_at,
+                )
+            else:
+                self._readings[symbol] = _Reading(None, None, asked_at)
 
     async def run(self, stop_event: asyncio.Event) -> None:
         while not stop_event.is_set():
