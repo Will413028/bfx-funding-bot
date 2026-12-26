@@ -100,26 +100,32 @@ async def test_load_arm_b_reads_only_read_endpoints_and_parses_credits_and_ledge
         503, "UST", None, payout_mts, None, 1.11, 100.0, None,
         "unknown wallet row",
     ]
+    called_paths: list[str] = []
+
+    def _record(path: str, payload: object) -> httpx.Response:
+        called_paths.append(path)
+        return httpx.Response(200, json=payload)
+
     with respx.mock(base_url="https://api.bitfinex.com", assert_all_called=True) as mock:
         mock.post("/v2/auth/r/permissions").mock(
-            return_value=httpx.Response(200, json=[
+            side_effect=lambda _: _record("permissions", [
                 ["wallets", 1, 0], ["funding", 1, 0], ["account", 1, 0],
             ])
         )
-        mock.post("/v2/auth/r/funding/credits/fUST/hist").mock(
-            return_value=httpx.Response(200, json=[credit_row])
-        )
-        mock.post("/v2/auth/r/funding/loans/fUST/hist").mock(
-            return_value=httpx.Response(200, json=[])
-        )
         mock.post("/v2/auth/r/funding/credits/fUST").mock(
-            return_value=httpx.Response(200, json=[])
+            side_effect=lambda _: _record("active_credits", [])
         )
         mock.post("/v2/auth/r/funding/loans/fUST").mock(
-            return_value=httpx.Response(200, json=[])
+            side_effect=lambda _: _record("active_loans", [])
+        )
+        mock.post("/v2/auth/r/funding/credits/fUST/hist").mock(
+            side_effect=lambda _: _record("hist_credits", [credit_row])
+        )
+        mock.post("/v2/auth/r/funding/loans/fUST/hist").mock(
+            side_effect=lambda _: _record("hist_loans", [])
         )
         mock.post("/v2/auth/r/ledgers/UST/hist").mock(
-            return_value=httpx.Response(200, json=[ledger_row, margin_ledger_row, null_wallet_row])
+            side_effect=lambda _: _record("ledgers", [ledger_row, margin_ledger_row, null_wallet_row])
         )
         async with httpx.AsyncClient() as http:
             rest = BitfinexAuthREST(http=http, base_url="https://api.bitfinex.com")
@@ -132,6 +138,10 @@ async def test_load_arm_b_reads_only_read_endpoints_and_parses_credits_and_ledge
                     now_ms=MONDAY_0 + 2 * WEEK_MS,
                 ),
             )
+
+    # Active credits/loans must be fetched BEFORE history to close the TOCTOU gap.
+    assert called_paths.index("active_credits") < called_paths.index("hist_credits")
+    assert called_paths.index("active_loans") < called_paths.index("hist_loans")
 
     assert len(credits) == 1
     assert credits[0].credit_id == "1001"
@@ -229,6 +239,9 @@ async def test_amain_writes_md_json_and_run_record_without_leaking_secrets(
     run_rec = json.loads(run_path.read_text())
     assert run_rec["runner"] == "report_ab_frr"
     assert len(run_rec["inputs"]) == 4
+    assert run_rec["params"]["a_capital_fallback"] == "500"
+    assert run_rec["params"]["b_capital_fallback"] == "300"
+    assert run_rec["params"]["allow_writable_key"] is False
     assert "subaccount_api_key" not in run_rec["params"]
     assert "subaccount_api_secret" not in run_rec["params"]
     assert "BOT_WINS" in md_text

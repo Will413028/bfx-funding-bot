@@ -35,6 +35,8 @@ from bfx_funding_bot.external.bitfinex.auth_rest import (
 from bfx_funding_bot.modules.live_validation.credit_attribution import (
     PAYOUT_LAG_MS,
     PAYOUT_SETTLE_MS,
+    RECONCILE_ABS_TOL,
+    RECONCILE_REL_TOL,
     UNATTRIBUTED,
     CreditLifetime,
 )
@@ -42,6 +44,7 @@ from bfx_funding_bot.modules.live_validation.interest_ledger import (
     MS_PER_DAY,
     funding_currency,
     summarize_interest,
+    wallet_balance_basis,
 )
 from bfx_funding_bot.modules.live_validation.weekly_attribution import (
     WEEK_MS,
@@ -61,6 +64,7 @@ _DAYS_PER_WEEK = Decimal("7")
 _DAYS_PER_YEAR = Decimal("365")
 _HUNDRED = Decimal("100")
 _MS_PER_DAY = Decimal(MS_PER_DAY)
+_MAX_UTILIZATION_TOL = Decimal("1.05")
 
 BASE_CAVEATS: tuple[str, ...] = (
     "Small-capital, single-symbol A/B; results do not extrapolate linearly to large capital.",
@@ -88,6 +92,7 @@ class AbVerdictState(StrEnum):
     EXTEND_4_WEEKS = "EXTEND_4_WEEKS"
     INCONCLUSIVE = "INCONCLUSIVE"
     INSUFFICIENT_DATA = "INSUFFICIENT_DATA"
+    UNRELIABLE = "UNRELIABLE"
 
 
 @dataclass(frozen=True)
@@ -195,6 +200,7 @@ class AbFrrReport:
     realized: DenominatorSummary
     budget: DenominatorSummary
     verdict: AbVerdict
+    anomalies: tuple[str, ...]
     caveats: tuple[str, ...]
 
 
@@ -313,10 +319,20 @@ def _ledger_week_budget(
     hi = lo + WEEK_MS
     summary = summarize_interest(payments, currency=currency, start_ms=lo, end_ms=hi)
     balance = summary.mean_balance
-    apr = summary.net_apr_pct
-    if balance is None and fallback_balance is not None and fallback_balance > 0:
+    if balance is None:
+        # Look forward as well as backward so a zero-payout Week 1 before the first
+        # payout in Week 2 gets 0% budget APR rather than being dropped.
+        basis = wallet_balance_basis(payments, currency=currency)
+        if basis is not None:
+            candidate = basis(lo, hi)
+            if candidate > _ZERO:
+                balance = candidate
+    if balance is None and fallback_balance is not None and fallback_balance > _ZERO:
         balance = fallback_balance
-        apr = summary.net_interest / balance / _DAYS_PER_WEEK * _DAYS_PER_YEAR * _HUNDRED
+    apr = (
+        summary.net_interest / balance / _DAYS_PER_WEEK * _DAYS_PER_YEAR * _HUNDRED
+        if balance is not None and balance > _ZERO else None
+    )
     return summary.net_interest, summary.payouts, balance, apr
 
 
@@ -440,6 +456,40 @@ def _summarize_denominator(
     )
 
 
+def _check_week_anomalies(wk: PairedWeek) -> list[str]:
+    """Independent anchor checks for one settled week (refuse verdict if broken)."""
+    label = _fmt_date(wk.week_start_ms)
+    issues: list[str] = []
+
+    # A arm: attribution_weekly bot-cell net interest vs venue ledger net interest.
+    a_diff = abs(wk.arm_a.net_interest_usdt - wk.arm_a.ledger_net_interest_usdt)
+    a_tol = max(RECONCILE_REL_TOL * abs(wk.arm_a.ledger_net_interest_usdt), RECONCILE_ABS_TOL)
+    if a_diff > a_tol:
+        issues.append(
+            f"week {label}: A-arm attribution net ({wk.arm_a.net_interest_usdt:.6f}) "
+            f"diverges from venue ledger ({wk.arm_a.ledger_net_interest_usdt:.6f}) "
+            f"by {a_diff:.6f} (> tol {a_tol:.6f})"
+        )
+
+    # B arm: credit history capital_days vs venue ledger payouts consistency.
+    if wk.arm_b.ledger_net_interest_usdt > RECONCILE_ABS_TOL and wk.arm_b.capital_days <= _ZERO:
+        issues.append(
+            f"week {label}: B-arm ledger paid {wk.arm_b.ledger_net_interest_usdt:.6f} "
+            "with 0 credit capital-days (missing credit/loan history)"
+        )
+    if wk.arm_b.capital_days > _ZERO and wk.arm_b.ledger_payouts == 0:
+        issues.append(
+            f"week {label}: B-arm has {wk.arm_b.capital_days:.2f} credit capital-days "
+            "with 0 settled ledger payouts (missing ledger data)"
+        )
+    if wk.arm_b.utilization is not None and wk.arm_b.utilization > _MAX_UTILIZATION_TOL:
+        issues.append(
+            f"week {label}: B-arm utilization {wk.arm_b.utilization:.2f} exceeds "
+            f"{_MAX_UTILIZATION_TOL} (possible double-counted credits or stale balance)"
+        )
+    return issues
+
+
 def _insufficient_reason(
     *,
     settled_weeks: int,
@@ -452,22 +502,30 @@ def _insufficient_reason(
         return f"only {settled_weeks} of {config.target_weeks} settled weeks available"
     if a_total_fills < config.min_a_fills:
         return f"A-arm fills ({a_total_fills}) below ADR minimum ({config.min_a_fills})"
-    if (
-        realized.outcome is DenominatorOutcome.INSUFFICIENT_DATA
-        or budget.outcome is DenominatorOutcome.INSUFFICIENT_DATA
-    ):
-        return "fewer than 2 paired weeks on at least one denominator"
+    if realized.n_paired_weeks < config.target_weeks:
+        return (
+            f"realized_apr has only {realized.n_paired_weeks} of "
+            f"{config.target_weeks} paired weeks"
+        )
+    if budget.n_paired_weeks < config.target_weeks:
+        return (
+            f"budget_apr has only {budget.n_paired_weeks} of "
+            f"{config.target_weeks} paired weeks"
+        )
     return None
 
 
 def _decide_ab_verdict(
     *,
-    settled_weeks: int,
     config: AbConfig,
-    a_total_fills: int,
+    weeks: Sequence[PairedWeek],
     realized: DenominatorSummary,
     budget: DenominatorSummary,
+    anomalies: Sequence[str],
 ) -> AbVerdict:
+    settled_weeks = len(weeks)
+    a_total_fills = sum(wk.arm_a.n_fills or 0 for wk in weeks)
+
     def _verdict(state: AbVerdictState, reason: str) -> AbVerdict:
         return AbVerdict(
             state=state, reason=reason, settled_weeks=settled_weeks,
@@ -475,6 +533,11 @@ def _decide_ab_verdict(
             min_a_fills=config.min_a_fills,
         )
 
+    if anomalies:
+        return _verdict(
+            AbVerdictState.UNRELIABLE,
+            f"{len(anomalies)} anchor reconciliation failure(s): {anomalies[0]}",
+        )
     shortfall = _insufficient_reason(
         settled_weeks=settled_weeks, config=config, a_total_fills=a_total_fills,
         realized=realized, budget=budget,
@@ -536,9 +599,9 @@ def _build_caveats(config: AbConfig, *, unattributed_days: Decimal) -> tuple[str
     caveats = list(BASE_CAVEATS)
     if unattributed_days > _ZERO:
         caveats.append(
-            f"Master account had {unattributed_days:.2f} unattributed capital-days inside "
-            "the A/B weeks; A-arm budget_apr (ledger) includes their interest while "
-            "realized_apr (attribution_weekly bot cells) excludes them."
+            f"Master account had {unattributed_days:.2f} account-wide unattributed "
+            "capital-days in attribution_weekly (not broken down by symbol); any "
+            "material mismatch on this currency is flagged by the A-arm anchor check."
         )
     if config.b_arm_period is not None and config.b_arm_period != 2:
         caveats.append(
@@ -619,7 +682,6 @@ def evaluate_ab_frr(
         if wk.arm_a.budget_apr_net_pct is not None and wk.arm_b.budget_apr_net_pct is not None
     ]
     b_utils = [wk.arm_b.utilization for wk in weeks if wk.arm_b.utilization is not None]
-    a_total_fills = sum(wk.arm_a.n_fills or 0 for wk in weeks)
 
     realized = _summarize_denominator(
         "realized_apr", realized_pairs, resamples=boot.resamples, seed=boot.seed,
@@ -627,9 +689,9 @@ def evaluate_ab_frr(
     budget = _summarize_denominator(
         "budget_apr", budget_pairs, resamples=boot.resamples, seed=boot.seed,
     )
+    anomalies = tuple(issue for wk in weeks for issue in _check_week_anomalies(wk))
     verdict = _decide_ab_verdict(
-        settled_weeks=len(settled), config=config, a_total_fills=a_total_fills,
-        realized=realized, budget=budget,
+        config=config, weeks=weeks, realized=realized, budget=budget, anomalies=anomalies,
     )
     return AbFrrReport(
         config=config,
@@ -641,6 +703,7 @@ def evaluate_ab_frr(
         realized=realized,
         budget=budget,
         verdict=verdict,
+        anomalies=anomalies,
         caveats=_build_caveats(config, unattributed_days=unattributed_days),
     )
 
@@ -649,10 +712,6 @@ def _fmt_pct(value: Decimal | None, *, signed: bool = False) -> str:
     if value is None:
         return "-"
     return f"{value:+.2f}%" if signed else f"{value:.2f}%"
-
-
-def _fmt_dec(value: Decimal | None, digits: int = 2) -> str:
-    return "-" if value is None else f"{value:.{digits}f}"
 
 
 def _fmt_date(ms: int) -> str:
@@ -713,6 +772,8 @@ def render_ab_markdown(report: AbFrrReport) -> str:
             f"| {_fmt_pct(wk.arm_a.budget_apr_net_pct)} | {_fmt_pct(wk.arm_b.budget_apr_net_pct)} "
             f"| {_fmt_pct(wk.budget_diff_pp, signed=True)} | {_fmt_pct(b_util)} |"
         )
+    if report.anomalies:
+        lines += ["", "## Anchor reconciliation failures", "", *(f"- {a}" for a in report.anomalies)]
     lines += ["", "## Caveats", "", *(f"- {c}" for c in report.caveats)]
     return "\n".join(lines) + "\n"
 
@@ -783,5 +844,6 @@ def ab_report_to_json(report: AbFrrReport) -> dict[str, object]:
             }
             for wk in report.weeks
         ],
+        "anomalies": list(report.anomalies),
         "caveats": list(report.caveats),
     }

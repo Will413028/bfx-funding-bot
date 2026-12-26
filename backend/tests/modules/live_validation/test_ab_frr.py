@@ -177,15 +177,25 @@ def test_credit_lifetimes_deduplicates_and_prefixes_loans() -> None:
         period_days=2, status="ACTIVE", mts_created=MONDAY_0, mts_opening=MONDAY_0,
     )
 
+    active_loan_dup = ActiveFundingCredit(
+        credit_id="101", symbol="fUST", amount=Decimal("200"), rate=0.0,
+        period_days=2, status="ACTIVE", mts_created=MONDAY_0, mts_opening=MONDAY_0,
+    )
+    active_loan_new = ActiveFundingCredit(
+        credit_id="loan:404", symbol="fUST", amount=Decimal("180"), rate=0.0,
+        period_days=2, status="ACTIVE", mts_created=MONDAY_0 + MS_PER_DAY,
+        mts_opening=MONDAY_0 + MS_PER_DAY,
+    )
+
     lifetimes = credit_lifetimes_from_venue(
         ended_credits=[ended_credit, ended_unsettled],
         ended_loans=[ended_loan],
         active_credits=[active_dup, active_new, active_other_sym],
-        active_loans=[],
+        active_loans=[active_loan_dup, active_loan_new],
         symbol="fUST",
     )
     ids = {c.credit_id for c in lifetimes}
-    assert ids == {"101", "loan:101", "202"}
+    assert ids == {"101", "loan:101", "202", "loan:404"}
     # Loan ended at +1000ms, credit created at +1000ms -> zero overlap in held_ms.
     by_id = {c.credit_id: c for c in lifetimes}
     assert by_id["loan:101"].held_ms(MONDAY_0, MONDAY_0 + WEEK_MS, now_ms=MONDAY_0 + WEEK_MS) == 1000
@@ -367,3 +377,154 @@ def test_write_permission_scopes_flags_any_write_capability() -> None:
 def test_config_rejects_invalid_target_weeks(bad_weeks: int) -> None:
     with pytest.raises(ValueError, match="target_weeks"):
         AbConfig(symbol="fUST", start_ms=MONDAY_0, target_weeks=bad_weeks)
+
+
+def test_week_boundary_spanning_credit_splits_capital_days_across_weeks() -> None:
+    # Single 4-day B-arm credit spanning 2 days in week 1 + 2 days in week 2.
+    spanning = CreditLifetime(
+        credit_id="777", symbol="fUST", amount=Decimal("300"), rate=Decimal("0"),
+        period_days=4, mts_create=MONDAY_0 + 5 * MS_PER_DAY,
+        opened_ms=MONDAY_0 + 5 * MS_PER_DAY,
+        closed_ms=MONDAY_0 + 9 * MS_PER_DAY,
+    )
+    # Minimal consistent payouts for both weeks so anchor check passes.
+    b_pay = [
+        InterestPayment(1, "UST", "funding", MONDAY_0 + PAYOUT_LAG_MS + 5 * MS_PER_DAY + 3_600_000,
+                        Decimal("0.10"), Decimal("300.10"), "funding"),
+        InterestPayment(2, "UST", "funding", MONDAY_0 + WEEK_MS + PAYOUT_LAG_MS + 3_600_000,
+                        Decimal("0.10"), Decimal("300.20"), "funding"),
+    ]
+    a_rows = [
+        ArmAWeekRow("fUST_p2", MONDAY_0, 2, Decimal("0.20"), Decimal("600")),
+        ArmAWeekRow("fUST_p2", MONDAY_0 + WEEK_MS, 2, Decimal("0.20"), Decimal("600")),
+    ]
+    a_pay = [
+        InterestPayment(10, "UST", "funding", MONDAY_0 + PAYOUT_LAG_MS + 3_600_000,
+                        Decimal("0.20"), Decimal("500.20"), "funding"),
+        InterestPayment(11, "UST", "funding", MONDAY_0 + WEEK_MS + PAYOUT_LAG_MS + 3_600_000,
+                        Decimal("0.20"), Decimal("500.40"), "funding"),
+    ]
+    now_ms = MONDAY_0 + 2 * WEEK_MS + PAYOUT_LAG_MS + PAYOUT_SETTLE_MS
+    report = evaluate_ab_frr(
+        config=AbConfig(symbol="fUST", start_ms=MONDAY_0, target_weeks=PRIMARY_WEEKS),
+        inputs=AbInputs(a_rows, a_pay, [spanning], b_pay),
+        now_ms=now_ms,
+        bootstrap=BootstrapConfig(resamples=100),
+    )
+    assert report.anomalies == ()
+    assert report.weeks[0].arm_b.capital_days == Decimal("600")
+    assert report.weeks[1].arm_b.capital_days == Decimal("600")
+
+
+def test_zero_payout_week_1_uses_forward_wallet_balance_without_fallback() -> None:
+    # Week 1 has 0 payouts for B arm; Week 2 has a payout with pre-payout balance 300.
+    a_rows = [
+        ArmAWeekRow("fUST_p2", MONDAY_0, 2, Decimal("0.20"), Decimal("600")),
+        ArmAWeekRow("fUST_p2", MONDAY_0 + WEEK_MS, 2, Decimal("0.20"), Decimal("600")),
+    ]
+    a_pay = [
+        InterestPayment(10, "UST", "funding", MONDAY_0 + PAYOUT_LAG_MS + 3_600_000,
+                        Decimal("0.20"), Decimal("500.20"), "funding"),
+        InterestPayment(11, "UST", "funding", MONDAY_0 + WEEK_MS + PAYOUT_LAG_MS + 3_600_000,
+                        Decimal("0.20"), Decimal("500.40"), "funding"),
+    ]
+    b_credits = [
+        CreditLifetime("1", "fUST", Decimal("300"), Decimal("0"), 2,
+                       MONDAY_0 + WEEK_MS, MONDAY_0 + WEEK_MS, MONDAY_0 + 2 * WEEK_MS),
+    ]
+    b_pay = [
+        InterestPayment(20, "UST", "funding", MONDAY_0 + WEEK_MS + PAYOUT_LAG_MS + 3_600_000,
+                        Decimal("0.30"), Decimal("300.30"), "funding"),
+    ]
+    now_ms = MONDAY_0 + 2 * WEEK_MS + PAYOUT_LAG_MS + PAYOUT_SETTLE_MS
+    report = evaluate_ab_frr(
+        config=AbConfig(symbol="fUST", start_ms=MONDAY_0, target_weeks=PRIMARY_WEEKS),
+        inputs=AbInputs(a_rows, a_pay, b_credits, b_pay),
+        now_ms=now_ms,
+        bootstrap=BootstrapConfig(resamples=100),
+    )
+    assert report.anomalies == ()
+    assert report.weeks[0].arm_b.budget_balance_usdt == Decimal("300.00")
+    assert report.weeks[0].arm_b.budget_apr_net_pct == Decimal("0")
+
+
+def test_refuses_winner_when_paired_weeks_below_target_inside_8_week_window() -> None:
+    # 8 settled weeks and 24 A-arm fills in weeks 1-2, but B arm has credits only in weeks 1-2
+    # (6 idle weeks with realized_apr=None): must NOT declare BOT_WINS on 2 paired weeks.
+    a_aprs = [Decimal("10.0")] * 8
+    b_aprs = [Decimal("6.0")] * 2 + [Decimal("0")] * 6
+    a_rows, a_pay, b_cred, b_pay = _week_fixture(
+        n_weeks=8, a_apr_pct=a_aprs, b_apr_pct=b_aprs, fills_per_week=3,
+    )
+    # Keep only weeks 1-2 B-arm credits and payouts; weeks 3-8 have 0 credits & 0 payouts.
+    b_cred = b_cred[:2]
+    b_pay = [p for p in b_pay if p.mts < MONDAY_0 + 2 * WEEK_MS + PAYOUT_LAG_MS]
+    now_8 = MONDAY_0 + 8 * WEEK_MS + PAYOUT_LAG_MS + PAYOUT_SETTLE_MS
+    report = evaluate_ab_frr(
+        config=AbConfig(symbol="fUST", start_ms=MONDAY_0, target_weeks=PRIMARY_WEEKS),
+        inputs=AbInputs(a_rows, a_pay, b_cred, b_pay),
+        now_ms=now_8,
+        bootstrap=BootstrapConfig(resamples=500),
+    )
+    assert report.anomalies == ()
+    assert report.realized.n_paired_weeks == 2
+    assert report.budget.n_paired_weeks == 8
+    assert report.verdict.state is AbVerdictState.INSUFFICIENT_DATA
+    assert "realized_apr" in report.verdict.reason
+
+
+def test_anchor_reconciliation_marks_unreliable_on_a_arm_or_b_arm_divergence() -> None:
+    a_aprs = [Decimal("9.5")] * 8
+    b_aprs = [Decimal("7.0")] * 8
+    a_rows, a_pay, b_cred, b_pay = _week_fixture(
+        n_weeks=8, a_apr_pct=a_aprs, b_apr_pct=b_aprs,
+    )
+    now_8 = MONDAY_0 + 8 * WEEK_MS + PAYOUT_LAG_MS + PAYOUT_SETTLE_MS
+
+    # Case 1: A-arm attribution_weekly diverges materially from venue ledger.
+    bad_a_rows = list(a_rows)
+    bad_a_rows[0] = ArmAWeekRow(
+        "fUST_p2", MONDAY_0, 4, a_rows[0].net_interest_usdt + Decimal("0.50"),
+        a_rows[0].capital_days,
+    )
+    r_a = evaluate_ab_frr(
+        config=AbConfig(symbol="fUST", start_ms=MONDAY_0, target_weeks=PRIMARY_WEEKS),
+        inputs=AbInputs(bad_a_rows, a_pay, b_cred, b_pay),
+        now_ms=now_8, bootstrap=BootstrapConfig(resamples=200),
+    )
+    assert r_a.verdict.state is AbVerdictState.UNRELIABLE
+    assert any("A-arm attribution net" in a for a in r_a.anomalies)
+    assert "Anchor reconciliation failures" in render_ab_markdown(r_a)
+
+    # Case 2: B-arm ledger paid interest with 0 credit history.
+    r_b_missing_cred = evaluate_ab_frr(
+        config=AbConfig(symbol="fUST", start_ms=MONDAY_0, target_weeks=PRIMARY_WEEKS),
+        inputs=AbInputs(a_rows, a_pay, b_cred[1:], b_pay),
+        now_ms=now_8, bootstrap=BootstrapConfig(resamples=200),
+    )
+    assert r_b_missing_cred.verdict.state is AbVerdictState.UNRELIABLE
+    assert any("0 credit capital-days" in a for a in r_b_missing_cred.anomalies)
+
+    # Case 3: B-arm has credit history with 0 ledger payouts.
+    b_pay_missing_wk1 = [p for p in b_pay if p.mts >= MONDAY_0 + WEEK_MS + PAYOUT_LAG_MS]
+    r_b_missing_pay = evaluate_ab_frr(
+        config=AbConfig(symbol="fUST", start_ms=MONDAY_0, target_weeks=PRIMARY_WEEKS),
+        inputs=AbInputs(a_rows, a_pay, b_cred, b_pay_missing_wk1),
+        now_ms=now_8, bootstrap=BootstrapConfig(resamples=200),
+    )
+    assert r_b_missing_pay.verdict.state is AbVerdictState.UNRELIABLE
+    assert any("0 settled ledger payouts" in a for a in r_b_missing_pay.anomalies)
+
+    # Case 4: B-arm utilization > 1.05 (e.g. double-counted credit).
+    dup_b_cred = [
+        *b_cred,
+        CreditLifetime("9999", "fUST", Decimal("300"), Decimal("0"), 2,
+                       MONDAY_0, MONDAY_0, MONDAY_0 + WEEK_MS),
+    ]
+    r_b_over = evaluate_ab_frr(
+        config=AbConfig(symbol="fUST", start_ms=MONDAY_0, target_weeks=PRIMARY_WEEKS),
+        inputs=AbInputs(a_rows, a_pay, dup_b_cred, b_pay),
+        now_ms=now_8, bootstrap=BootstrapConfig(resamples=200),
+    )
+    assert r_b_over.verdict.state is AbVerdictState.UNRELIABLE
+    assert any("utilization" in a for a in r_b_over.anomalies)

@@ -38,10 +38,10 @@ from pathlib import Path
 from uuid import UUID
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bfx_funding_bot.core.db import make_engine, make_session_factory, session_scope
+from bfx_funding_bot.core.db import make_engine, make_session_factory
 from bfx_funding_bot.core.settings import Settings
 from bfx_funding_bot.external.bitfinex.auth_rest import (
     BitfinexAuthREST,
@@ -84,6 +84,9 @@ logger = logging.getLogger("report_ab_frr")
 
 DEFAULT_ENV_FILE = Path(".env.ab-subaccount.local")
 _LEDGER_LOOKBACK_MS = 30 * MS_PER_DAY
+_HIST_LIMIT = 500
+_HIST_MAX_PAGES = 20
+_HIST_MAX_ROWS = _HIST_LIMIT * _HIST_MAX_PAGES
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,14 +296,22 @@ async def _default_load_arm_a(
     account_id: UUID, symbol: str,
 ) -> tuple[list[ArmAWeekRow], list[InterestPayment]]:
     engine = make_engine(Settings())
-    session_factory = make_session_factory(engine)
     try:
-        async with session_scope(session_factory) as session:
+        async with make_session_factory(engine)() as session:
+            await session.execute(text("SET TRANSACTION READ ONLY"))
             return await load_arm_a_from_session(
                 session, account_id=account_id, symbol=symbol,
             )
     finally:
         await engine.dispose()
+
+
+def _assert_not_truncated(rows: Sequence[object], *, label: str) -> None:
+    if len(rows) >= _HIST_MAX_ROWS:
+        raise RuntimeError(
+            f"B-arm {label} hit pagination cap ({_HIST_MAX_ROWS} rows); "
+            "refusing potentially truncated history"
+        )
 
 
 async def load_arm_b_via_rest(
@@ -320,19 +331,26 @@ async def load_arm_b_via_rest(
     credit_start = max(0, request.first_week_start_ms - CREDIT_RESYNC_MS)
     ledger_start = max(0, request.first_week_start_ms - _LEDGER_LOOKBACK_MS)
 
+    # Fetch active rows BEFORE history so a credit closing between the two calls
+    # appears in both (and deduplicates in favor of the settled history row) rather
+    # than falling through the gap between calls.
+    active_credits = await rest.get_active_funding_credits(ctx=ctx, symbol=request.symbol)
+    active_loans = await rest.get_active_funding_loans(ctx=ctx, symbol=request.symbol)
     ended_credits = await rest.get_funding_credit_history(
         ctx=ctx, symbol=request.symbol, start_ms=credit_start, end_ms=request.now_ms,
-        kind="credit",
+        kind="credit", limit=_HIST_LIMIT, max_pages=_HIST_MAX_PAGES,
     )
     ended_loans = await rest.get_funding_credit_history(
         ctx=ctx, symbol=request.symbol, start_ms=credit_start, end_ms=request.now_ms,
-        kind="loan",
+        kind="loan", limit=_HIST_LIMIT, max_pages=_HIST_MAX_PAGES,
     )
-    active_credits = await rest.get_active_funding_credits(ctx=ctx, symbol=request.symbol)
-    active_loans = await rest.get_active_funding_loans(ctx=ctx, symbol=request.symbol)
     payments = await rest.get_interest_payments(
         ctx=ctx, currency=currency, start_ms=ledger_start, end_ms=request.now_ms,
+        limit=_HIST_LIMIT, max_pages=_HIST_MAX_PAGES,
     )
+    _assert_not_truncated(ended_credits, label="credit history")
+    _assert_not_truncated(ended_loans, label="loan history")
+    _assert_not_truncated(payments, label="interest ledger")
 
     lifetimes = credit_lifetimes_from_venue(
         ended_credits=ended_credits,
@@ -486,6 +504,9 @@ async def _amain(
             "exchange_account_id": str(resolved.exchange_account_id),
             "subaccount_label": resolved.config.subaccount_label,
             "b_arm_period": resolved.config.b_arm_period,
+            "a_capital_fallback": resolved.config.a_capital_fallback,
+            "b_capital_fallback": resolved.config.b_capital_fallback,
+            "allow_writable_key": resolved.allow_writable_key,
             "resamples": resolved.bootstrap.resamples,
             "seed": resolved.bootstrap.seed,
         },
