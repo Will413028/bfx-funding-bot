@@ -26,7 +26,7 @@ D4 要擋的是：拿到 operator 瀏覽器或 webapi 的人把已停的交易�
 
 ## Consequences
 
-- 入侵 webapi、operator 的裝置，或 D4 那個節點的人可以恢復已停的放貸，包括自動保護停下的。代價限於資金照原本的條件再借出去；自動保護的條件若還在，會再次停機。
+- 入侵 webapi、operator 的裝置，或 D4 那個節點的人可以恢復已停的放貸，包括自動保護停下的；所以懷疑入口被盜時，先關入口再 kill（`docs/runbooks/security-incident.md` §2）。代價限於資金照原本的條件再借出去；自動保護的條件若還在，會再次停機。
 - operator CLI 的 resume／enable 保留，web 不可用時照樣能用。
 
 ## Revocation Triggers
