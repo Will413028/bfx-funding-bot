@@ -9,6 +9,7 @@ tags: [bfx-funding-bot, decision, execution, pricing]
 
 > owner 於 2026-12-25 核可，7 天期量測期間就上線（選項 A）。
 > 修改 [2026-11-22-offer-price-follows-the-book-below-the-signal](2026-11-22-offer-price-follows-the-book-below-the-signal.md) 的 D1：掛價除了 book 之外多看成交紀錄。該 ADR 的 D2–D4 不變。
+> 本 ADR 的 D2（掛買單的利率）由 [2026-12-26-bids-do-not-set-the-offer-price](2026-12-26-bids-do-not-set-the-offer-price.md) 取代。
 
 ## Context
 

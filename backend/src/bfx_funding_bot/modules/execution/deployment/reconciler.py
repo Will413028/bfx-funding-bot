@@ -57,6 +57,7 @@ from bfx_funding_bot.modules.execution.deployment.rate_optimizer import (
 )
 from bfx_funding_bot.modules.execution.deployment.reprice import (
     DEFAULT_MAX_CANCELS_PER_TICK,
+    ProbeStepDownTracker,
     RepricePolicy,
     stale_offers,
     stale_offers_with_refs,
@@ -236,6 +237,18 @@ class _GateInputs:
     optimizer_block_reason: BlockReason | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _OfferPricing:
+    """How a single offer was priced, including p75 probe state for 2-day offers."""
+
+    decision: DecisionPayload
+    price: PriceDecision | BlockedExecution
+    tenor: TenorChoice | None
+    traded_rate_mode: str | None = None
+    is_probe: bool = False
+    used_step_down: bool = False
+
+
 class DeploymentReconciler:
     def __init__(  # noqa: PLR0913
         self,
@@ -296,6 +309,7 @@ class DeploymentReconciler:
         self._canceller = canceller
         self._protection = protection
         self._reprice = reprice
+        self._probe_tracker = ProbeStepDownTracker()
         self._ladder = ladder
         # The long-tenor rule prices on the exact-period book only: the optimizer's fill
         # model is fitted on the cell's own tenor and would score a long offer on it.
@@ -441,6 +455,10 @@ class DeploymentReconciler:
         # RepricePolicy is configured (self._reprice is not None); otherwise
         # ignored — byte-identical to pre-E1 behavior.
         now = self._clock()
+        if self._reprice is not None:
+            self._probe_tracker.prune(
+                live_offer_ids={o.venue_offer_id for o in venue_offers}, now_ms=now,
+            )
         tick = _Tick(
             now=now, reconcile_id=f"reconcile:{now}", venue_offers=venue_offers,
             long_tenor=long_tenor,
@@ -609,7 +627,8 @@ class DeploymentReconciler:
             cell_ctx=replace(self._ctx, capital_cell_id=cell_id),
             snapshot=self._book_provider.snapshot(symbol, now_ms=tick.now),
         )
-        decision, price, tenor = await self._tenor_and_price(tick, plan, offer, signal)
+        pricing = await self._tenor_and_price(tick, plan, offer, signal)
+        decision, price, tenor = pricing.decision, pricing.price, pricing.tenor
         optimized = self._optimized(decision, price, offer, now=tick.now)
         gate_price = optimized.gate_price
         expected_horizon_h, expected_model_version, expected_artifact_hash = (
@@ -635,9 +654,13 @@ class DeploymentReconciler:
             audit_context=replace(self._audit_context_factory.build(
                 candidate=decision, cell_id=cell_id, reconcile_id=tick.reconcile_id,
             ), strategy=self._cell_strategy[cell_id].value),
-            optimizer_evidence={**(optimized.optimizer_evidence or {}),
-                                "funding_amount": plan.amount_evidence.payload(),
-                                **({"tenor": tenor.evidence} if tenor else {})},
+            optimizer_evidence={
+                **(optimized.optimizer_evidence or {}),
+                "funding_amount": plan.amount_evidence.payload(),
+                **({"tenor": tenor.evidence} if tenor else {}),
+                **({"traded_rate_mode": pricing.traded_rate_mode}
+                   if pricing.traded_rate_mode is not None else {}),
+            },
             optimizer_block_reason=optimized.optimizer_block_reason,
             expected_period_agg=self._cell_period_agg[cell_id],
             expected_horizon_h=expected_horizon_h,
@@ -663,6 +686,7 @@ class DeploymentReconciler:
                     cell=cell_id, symbol=symbol, amount=amount, reason=repr(exc),
                 )
             return
+        self._update_probe_tracker(symbol, pricing, result, now=tick.now)
         await self._record_result(tick, symbol, offer, outcome, result)
 
     def _fingerprinted_amount(
@@ -691,7 +715,7 @@ class DeploymentReconciler:
 
     async def _tenor_and_price(
         self, tick: _Tick, plan: _SymbolPlan, offer: _Offer, signal: DecisionPayload,
-    ) -> tuple[DecisionPayload, PriceDecision | BlockedExecution, TenorChoice | None]:
+    ) -> _OfferPricing:
         """The decision to send and its book price: the long tenor's when it is chosen."""
         symbol, snapshot = plan.symbol, offer.snapshot
         envelope = plan.views[offer.cell_id].applied.policy.envelope
@@ -703,25 +727,88 @@ class DeploymentReconciler:
         ), self._period_pricer)
         tenor = await self._guard_long(tenor, offer.cell_ctx)
         if tenor is not None and tenor.decision is not None and tenor.price is not None:
-            return tenor.decision, tenor.price, tenor
+            return _OfferPricing(decision=tenor.decision, price=tenor.price, tenor=tenor)
         if snapshot is None:
             unavailable = self._book_provider.unavailable_reason(symbol, now_ms=tick.now)
-            return signal, BlockedExecution(
-                decision_id=offer.decision_id,
-                candidate=signal,
-                reason=_BOOK_BLOCK_REASONS.get(unavailable, BlockReason.BOOK_STALE),
-                failed_dependency="market_snapshot",
-                evidence={
-                    "symbol": symbol,
-                    "book_state": unavailable.value if unavailable else "unknown",
-                },
-            ), tenor
-        return signal, self._price_offer(signal, snapshot, now=tick.now), tenor
+            return _OfferPricing(
+                decision=signal,
+                price=BlockedExecution(
+                    decision_id=offer.decision_id,
+                    candidate=signal,
+                    reason=_BOOK_BLOCK_REASONS.get(unavailable, BlockReason.BOOK_STALE),
+                    failed_dependency="market_snapshot",
+                    evidence={
+                        "symbol": symbol,
+                        "book_state": unavailable.value if unavailable else "unknown",
+                    },
+                ),
+                tenor=tenor,
+            )
+        return self._price_for_deploy(signal, snapshot, tenor=tenor, now=tick.now)
+
+    def _price_for_deploy(
+        self,
+        signal: DecisionPayload,
+        snapshot: MarketSnapshot,
+        *,
+        tenor: TenorChoice | None,
+        now: int,
+    ) -> _OfferPricing:
+        """Price a non-long-tenor offer, probing p75 on fresh 2-day offers when enabled."""
+        days = signal.offer_duration_days
+        if not self._follows_trades or days is None or signal.symbol is None:
+            price = self._period_pricer.price(candidate=signal, snapshot=snapshot)
+            return _OfferPricing(decision=signal, price=price, tenor=tenor)
+        base_traded = self._traded_rate(signal.symbol, days, now)
+        base_price = self._period_pricer.price_offer(
+            candidate=signal, snapshot=snapshot, traded_rate=base_traded,
+        )
+        if base_traded is None:
+            return _OfferPricing(
+                decision=signal, price=base_price, tenor=tenor,
+                traded_rate_mode="book_only",
+            )
+        if self._can_probe_trades and days == 2:
+            return self._price_2d_with_probe(
+                signal, snapshot, base_price, tenor=tenor, now=now,
+            )
+        return _OfferPricing(
+            decision=signal, price=base_price, tenor=tenor, traded_rate_mode="base_p50",
+        )
+
+    def _price_2d_with_probe(
+        self,
+        signal: DecisionPayload,
+        snapshot: MarketSnapshot,
+        base_price: PriceDecision | BlockedExecution,
+        *,
+        tenor: TenorChoice | None,
+        now: int,
+    ) -> _OfferPricing:
+        symbol = signal.symbol
+        if self._probe_tracker.is_stepped_down(symbol, now_ms=now):
+            return _OfferPricing(
+                decision=signal, price=base_price, tenor=tenor,
+                traded_rate_mode="step_down_p50", used_step_down=True,
+            )
+        p75 = self._probe_rate(symbol, 2, now)
+        if p75 is not None and isinstance(base_price, PriceDecision):
+            probe_price = self._period_pricer.price_offer(
+                candidate=signal, snapshot=snapshot, traded_rate=p75,
+            )
+            if isinstance(probe_price, PriceDecision) and probe_price.rate > base_price.rate:
+                return _OfferPricing(
+                    decision=signal, price=probe_price, tenor=tenor,
+                    traded_rate_mode="probe_p75", is_probe=True,
+                )
+        return _OfferPricing(
+            decision=signal, price=base_price, tenor=tenor, traded_rate_mode="base_p50",
+        )
 
     def _price_offer(
         self, candidate: DecisionPayload, snapshot: MarketSnapshot, *, now: int,
     ) -> PriceDecision | BlockedExecution:
-        """What an offer for this candidate would go out at now, for submits and reprices.
+        """Baseline p50 pricing for book-mode E1 reprice references.
 
         `optimizer_live` keeps the book-only rule its fill model is fitted on. A long
         offer never gets here: `choose_tenor` prices it, by that same rule, and no quote
@@ -740,10 +827,44 @@ class DeploymentReconciler:
         return (self._traded_rates is not None
                 and self._execution_policy is not ExecutionPolicy.OPTIMIZER_LIVE)
 
+    @property
+    def _can_probe_trades(self) -> bool:
+        """Fail-closed gate for p75 probing (ADR 2026-12-26 D1)."""
+        return (
+            self._follows_trades
+            and self._reprice is not None
+            and self._reprice.enabled
+            and self._reprice.reference == "book"
+            and self._canceller is not None
+        )
+
     def _traded_rate(self, symbol: str, period_days: int, now: int) -> Decimal | None:
         if self._traded_rates is None:
             return None
         return self._traded_rates.rate(symbol, period_days=period_days, now_ms=now)
+
+    def _probe_rate(self, symbol: str, period_days: int, now: int) -> Decimal | None:
+        if self._traded_rates is None:
+            return None
+        return self._traded_rates.probe_rate(symbol, period_days=period_days, now_ms=now)
+
+    def _update_probe_tracker(
+        self, symbol: str, pricing: _OfferPricing, result: SubmittedOrder, *, now: int,
+    ) -> None:
+        """Update probe and step-down state after a submit outcome (ADR 2026-12-26 D2/D3)."""
+        if result.outcome_kind is SubmitOutcomeKind.ACKNOWLEDGED:
+            if pricing.used_step_down:
+                self._probe_tracker.consume_step_down(symbol, now_ms=now)
+            elif pricing.is_probe and result.venue_offer_id:
+                self._probe_tracker.mark_probe(result.venue_offer_id)
+        elif result.outcome_kind is SubmitOutcomeKind.UNKNOWN and pricing.used_step_down:
+            self._probe_tracker.consume_step_down(symbol, now_ms=now)
+
+    def _on_reprice_cancelled(
+        self, symbol: str, offer: ActiveFundingOffer, *, now: int,
+    ) -> None:
+        if self._can_probe_trades and offer.period_days == 2:
+            self._probe_tracker.mark_repriced(symbol, offer.venue_offer_id, now_ms=now)
 
     def _optimized(
         self, decision: DecisionPayload, price: PriceDecision | BlockedExecution,
@@ -1234,6 +1355,7 @@ class DeploymentReconciler:
             candidates = stale_offers_with_refs(
                 offers=symbol_offers, ref_rate_by_offer=ref_by_offer,
                 now_ms=now, policy=self._reprice,
+                probe_offer_ids=self._probe_tracker.probe_offer_ids,
             )
         else:
             # The reprice heuristic compares against float venue offer rates.
@@ -1275,6 +1397,7 @@ class DeploymentReconciler:
                 log.warning("reprice_cancel_unacknowledged voi=%s outcome=%s",
                             offer.venue_offer_id, result.outcome.value)
                 continue
+            self._on_reprice_cancelled(symbol, offer, now=now)
             log.info(
                 "reprice_cancelled voi=%s symbol=%s offer_rate=%s ref_rate=%s "
                 "age_min=%.0f",
