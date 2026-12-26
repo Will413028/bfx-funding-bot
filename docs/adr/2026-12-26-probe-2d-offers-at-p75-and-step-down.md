@@ -41,7 +41,7 @@ tags: [bfx-funding-bot, decision, execution, pricing]
 - **D2（試探掛單降價條件）**：只有實際掛價嚴格高於同當下 p50 基準的 ack 掛單才標記為試探單（平盤 `p75 == p50` 或 `最低賣價減一檔 ≥ p75` 時不標記，避免無意義撤單）。試探單滿 `BFX_REPRICE_MIN_AGE_S`（30 分鐘）且仍嚴格高於當下 p50 基準（容忍度 0%，不需等跌破 10%）時由 E1 撤單；若市場已漲到使原試探價 ≤ 當下 p50 基準則不撤。非試探單維持既有 E1 10% 容忍度。
 - **D3（防無限高掛迴圈）**：每次 E1 成功撤回 2 天期掛單時，在記憶體為該幣別記一筆 15 分鐘 TTL 的降價補單槽；下一筆 2 天期新單看到有槽就改掛 p50 基準，於 `acknowledged` 或 `unknown` 後消耗該槽（`rejected`／`not_sent` 不消耗）。不加 DB 表：若程序剛好在撤單與補單之間重啟，最壞情況只是多做一次 30 分鐘試探。
 - **D4**：7 天期量測的觸發與 7 天期掛價仍走 `PeriodPricer.price`（不變）；`optimizer_live` 不讀成交紀錄（不變）；`TradedRatePoller` 無資料時照 2026-12-25 D3 退回只看 book 且 E1 不撤單。
-- **D5**：每次部署決策在 `execution_decisions.model_evidence->'optimizer'->'traded_rate_mode'` 記錄 `probe_p75`、`step_down_p50` 或 `base_p50`，供發版後稽核試探成交率與降價頻率。
+- **D5**：每次部署決策在 `execution_decisions.model_evidence->'optimizer'->'traded_rate_mode'` 記錄 `probe_p75`、`step_down_p50`、`base_p50` 或 `book_only`（成交讀值不可用時），供發版後稽核試探成交率與降價頻率。
 
 ## Rationale
 
