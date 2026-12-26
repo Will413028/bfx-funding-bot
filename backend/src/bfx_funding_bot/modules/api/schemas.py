@@ -1,11 +1,10 @@
 """Pydantic DTOs of the /api/v1 web API: the single source of its contract (9k).
 
 Every JSON route declares its response model, so ``app.openapi()`` describes the wire
-format and the frontend types are generated from it (``scripts/dump_openapi.py``, then
-``pnpm gen:api`` in ``frontend/``). Most response keys are camelCase via
+format (``scripts/dump_openapi.py`` writes it to ``backend/openapi.json``). Most response keys are camelCase via
 ``serialization_alias``; the trading-control and funding-status payloads stay snake_case.
-A field with a closed set of values is a ``Literal``, so the generated type keeps the
-union and a value outside it fails the response (500) instead of reaching the console.
+A field with a closed set of values is a ``Literal``, so the
+document lists the union and a value outside it fails the response (500).
 """
 from __future__ import annotations
 

@@ -9,7 +9,7 @@ session itself, and the operator-command and read-model ports elsewhere (their o
 behaviour is tested beside them).
 
 Change the golden file only together with an intended API change (and the regenerated
-``backend/openapi.json`` and frontend types; ``scripts/dump_openapi.py``).
+``backend/openapi.json``; ``scripts/dump_openapi.py``).
 """
 from __future__ import annotations
 

@@ -91,8 +91,6 @@ class IngressSettings(BaseSettings):
     operator_tailnet_user_id: str = Field(validation_alias="BFX_OPERATOR_TAILNET_USER_ID", min_length=1)
     # Comma-separated Host values the web API answers (the node's MagicDNS name).
     allowed_hosts_csv: str = Field(validation_alias="BFX_WEBAPI_ALLOWED_HOSTS", min_length=1)
-    # /fe-events forwards only to this DSN's Sentry project.
-    fe_sentry_dsn: str = Field(validation_alias="BFX_FE_SENTRY_DSN", min_length=1, repr=False)
 
     @property
     def allowed_hosts(self) -> frozenset[str]:
@@ -105,13 +103,6 @@ class IngressSettings(BaseSettings):
         hosts = self.allowed_hosts
         if not hosts or any("/" in host or ":" in host or "*" in host for host in hosts):
             raise ValueError("BFX_WEBAPI_ALLOWED_HOSTS must list bare host names")
-        dsn = urlsplit(self.fe_sentry_dsn)
-        if dsn.scheme != "https" or not dsn.username or not dsn.hostname or not dsn.path.strip("/"):
-            raise ValueError("BFX_FE_SENTRY_DSN must be an https Sentry DSN")
-        try:
-            _ = dsn.port  # raises on a non-numeric or out-of-range port
-        except ValueError as exc:
-            raise ValueError("BFX_FE_SENTRY_DSN has an invalid port") from exc
         return self
 
 

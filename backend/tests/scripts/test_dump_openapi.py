@@ -11,8 +11,7 @@ from scripts import dump_openapi
 
 def test_the_committed_document_is_current() -> None:
     assert dump_openapi.OPENAPI_JSON.read_text() == dump_openapi.render(), (
-        "backend/openapi.json is stale: run `uv run python scripts/dump_openapi.py`, "
-        "then `pnpm gen:api` in frontend/")
+        "backend/openapi.json is stale: run `uv run python scripts/dump_openapi.py`")
 
 
 def test_every_api_json_response_names_a_schema() -> None:

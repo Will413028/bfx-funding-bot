@@ -2,7 +2,6 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
@@ -152,6 +151,5 @@ async def ready(request: Request) -> JSONResponse:
     )
 
 
-# Last: the static export is mounted at `/`, after every route (BFX_WEBAPI_STATIC_DIR is set
-# by the image; tests and local runs without an export serve the API only).
-install_ingress(app, static_dir=Path(os.environ.get("BFX_WEBAPI_STATIC_DIR", "/app/static")))
+# Last, after every route.
+install_ingress(app)

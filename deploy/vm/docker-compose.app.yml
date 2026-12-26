@@ -22,8 +22,7 @@
 # read-only root filesystem, bot/webapi UID 1000, all capabilities dropped,
 # no-new-privileges, cwd /app, the image's exact interpreter/module, bot DNS alias
 # bfx-bot, no published ports, no volumes, no writable mounts, loader and interpreter
-# injection variables forced empty. The web API serves the operator UI (the
-# frontend's static export, baked into the backend image) on 127.0.0.1:8000 inside
+# injection variables forced empty. The web API serves /api/v1 only (no pages) on 127.0.0.1:8000 inside
 # the tailnet node's namespace: Tailscale Serve is the only way in (9d-5). CI renders this file with `docker compose
 # config` and enforces all of it (deploy/vm/ops/compose_policy.py); bfx-deploy
 # re-checks only the digest and identity each created container runs with.

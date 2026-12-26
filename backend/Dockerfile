@@ -1,21 +1,4 @@
 # syntax=docker/dockerfile:1
-# The operator UI (9d-5): the frontend's static export, built from the named build
-# context `frontend` (release.yml: build-contexts: frontend=frontend) and served by the
-# web API from /app/static. corepack installs the pnpm package.json pins.
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS ui
-RUN corepack enable
-WORKDIR /ui
-COPY --from=frontend package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
-COPY --from=frontend . .
-# NEXT_PUBLIC_* are baked into the bundle at build time; the DSN is optional (no Sentry).
-ARG NEXT_PUBLIC_SENTRY_DSN
-ARG NEXT_PUBLIC_SENTRY_RELEASE
-ENV NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN \
-    NEXT_PUBLIC_SENTRY_RELEASE=$NEXT_PUBLIC_SENTRY_RELEASE \
-    NEXT_TELEMETRY_DISABLED=1
-RUN pnpm build && test -f out/en/overview/index.html
-
 # The builder: the compiler and uv exist only here. The runtime stage below copies the
 # finished virtualenv and the code, so the production image carries neither
 # (ASVS V15.2.3). Both stages use the same base, so the venv's interpreter path
@@ -56,7 +39,6 @@ COPY alembic/ ./alembic/
 COPY alembic.ini ./
 COPY configs/ ./configs/
 COPY scripts/ ./scripts/
-COPY --from=ui /ui/out/ ./static/
 
 RUN useradd -m -u 1000 appuser && chmod -R go-w /app /usr/local
 USER appuser
@@ -72,8 +54,7 @@ ARG GIT_SHA=unknown
 # required, but kept for explicit deploy-time lookup precedence.
 ENV PATH="/app/.venv/bin:$PATH" \
     BFX_CELLS_YAML=/app/configs/cells.yaml \
-    BFX_SERVICE_VERSION=${GIT_SHA} \
-    BFX_WEBAPI_STATIC_DIR=/app/static
+    BFX_SERVICE_VERSION=${GIT_SHA}
 
 # Schema migration is an explicit owner-only operation, never runtime startup.
 CMD ["/app/.venv/bin/python", "-m", "bfx_funding_bot.apps.bot"]

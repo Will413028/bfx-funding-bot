@@ -4,7 +4,7 @@
     "ruff: ignore": 2,
     "type: ignore": 274,
     "pyright: ignore": 0,
-    "biome-ignore": 4,
+    "biome-ignore": 0,
     "eslint-disable": 0,
     "ts-expect-error": 0,
     "ts-ignore": 0,
@@ -12,7 +12,7 @@
     "pytest.mark.skip": 1,
     "xfail": 0,
     "skipif": 4,
-    "test.skip": 1,
+    "test.skip": 0,
     "it.skip": 0,
     "describe.skip": 0
   },

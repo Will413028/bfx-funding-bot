@@ -17,7 +17,7 @@ names exactly its own `${BFX_RUNTIME_DIR:-/opt/bfx/runtime}/<name>.env` (the
 production default) plus, for the bot, live.env -- all `required: true`, so a
 missing secret file stops `up` instead of starting without it. The bot and the
 web API are required and no other application service is allowed (9d-5 removed the
-frontend: the web API serves the UI). The tailnet ingress is required too and pinned
+frontend: this repository has no pages). The tailnet ingress is required too and pinned
 to its exact shape: `netns` only holds the network namespace (plan D13), `tailscale`
 joins it with the state volume, the Serve config and tailscale.env as its only inputs,
 and the web API joins it listening on 127.0.0.1 only, with no network of its own.

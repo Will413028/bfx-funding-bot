@@ -31,10 +31,11 @@ policy 授予呼叫者的 app capability（`AcceptAppCaps`）。所有 private `
 `github.com/Will413028/bfx-funding-bot/cap/operator`，且其 `user_id` 等於
 `BFX_OPERATOR_TAILNET_USER_ID`，否則 401；principal 的鍵就是這個 tailnet user ID
 （membership 的 `user_id`）。`IngressSettings`（operator 的 tailnet user ID、
-`BFX_WEBAPI_ALLOWED_HOSTS`、`BFX_FE_SENTRY_DSN`）在 lifespan 建一次、缺任一值就拒絕
+`BFX_WEBAPI_ALLOWED_HOSTS`）在 lifespan 建一次、缺任一值就拒絕
 開機，不看 `BFX_PHASE`。`modules/api/ingress.py` 擋 `Host` 不在 allowlist（400）、
-跨站或非同源的寫入（403）、非 JSON 的寫入（415），提供前端 static export（hash 型
-CSP）與 `/fe-events` Sentry tunnel；沒有 `/docs`、`/openapi.json`。
+跨站或非同源的寫入（403）、非 JSON 的寫入（415），每個回應帶不能當網頁顯示的 CSP。webapi
+沒有網頁（2026-12-27 移除），也沒有 `/docs`、`/openapi.json`；畫面在 operator 自己的內部網站，由它的伺服器呼叫
+`/api/v1`（ADR 2026-12-27 D4）。
 
 Halt 1 後，money-domain 的 aggregate root 是 immutable
 `ExchangeAccount.id`（UUID），不是登入 user、credential row 或 process-global
@@ -60,8 +61,7 @@ trading-control 與 funding-status 維持 snake_case。值域封閉的欄位是 
 `/admin/dry-evaluate` 符合 `FundingStatus` 時轉送（console 讀的欄位有型別，其餘照原樣
 轉送）；形狀不符時記下欄位路徑（不含值），回 503，和 daemon 連不到的情況一樣。prod 不提供
 `/openapi.json`；`scripts/dump_openapi.py` 離線以 `app.openapi()` 寫出 commit 進 repo 的
-`backend/openapi.json`，前端用 openapi-typescript 從它產生 `frontend/src/types/api.gen.ts`
-（`pnpm gen:api`）。CI 的 Frontend job 重新產生兩者，有差異就失敗；回應形狀由
+`backend/openapi.json`，`tests/scripts/test_dump_openapi.py` 在它過期時失敗；回應形狀由
 `tests/modules/api/test_response_contract.py` 對 `golden/responses.json` 逐 route 比對。
 
 `account_id` text 欄位在 Halt 1 contract migration 後只保留為 immutable
@@ -765,7 +765,7 @@ deployment reconciler 在 ledger 的 `spendable` 內、依各 cell 的 `max_new_
 |---|---|
 | Backend daemon | VM 自托（`<vm-host>`，Docker，Python 3.13 + uv；`bfx-bot`/`bfx-webapi`。Koyeb 已於 2026-05-31 cutover 至 VM） |
 | Database | VM 自托 Postgres 19（`bfx-postgres`。Neon 已於 2026-06-23 棄用歸零） |
-| 營運 UI | 前端 static export build 進 backend image，由 webapi 提供；入口是 tailnet 節點 `bfx-tailscale`（Tailscale Serve，只限 tailnet 內），見上方「Web API identity」 |
+| webapi | 只有 `/api/v1`，沒有網頁；入口是 tailnet 節點 `bfx-tailscale`（Tailscale Serve，只限 tailnet 內），見上方「Web API identity」 |
 
 **跨 migration 的契約（`core/schema_head.py`）**：serialized projector 的 seeded cursor 與 projection archive 各由一個 migration 建立；之後每個 migration 以模組屬性 `ledger_contract = "preserved" | "changed"` 宣告是否改變它，契約成立的 revision 集合由此推導（從 head 往回到最近一個 changed，或到建立它的那個），不再有人工維護的清單。`tests/test_schema_head.py` 拒絕沒宣告的 migration 與多個 head。
 
@@ -958,7 +958,7 @@ allowlist 或第二個 postgres，理由是單一 VM 的管理成本；最小權
 | bot → Bitfinex | 對外 | 443／HTTPS `api.bitfinex.com`、`api-pub.bitfinex.com`；WSS `api.bitfinex.com/ws/2`、`api-pub.bitfinex.com/ws/2`（`external/bitfinex/auth_rest.py:425`、`auth_ws.py:368`、`ws.py:25`、`apps/bot.py:198`） | API key＋HMAC-SHA384（只有寫入與帳戶讀取） | TLS，驗證憑證 |
 | 週報、研究 → Bitfinex public、Binance | 對外 | 443／HTTPS（`modules/external_signals/client.py:40`、`docs/runbooks/research-one-shot-jobs.md:10-11`） | 無 | TLS |
 | bot、`bfx-notify` → Telegram | 對外 | 443／HTTPS `api.telegram.org`（`modules/observability/alerts.py:237`、`deploy/vm/ops/bfx_notify.py:112`） | bot token（在 URL，log 會遮蔽：`alerts.py:222`） | TLS |
-| bot、webapi → Sentry；瀏覽器 → webapi `/fe-events` → Sentry | 對外 | 443／HTTPS；`/fe-events` 只收 operator（capability＋自己的限流）、只轉給設定的 DSN（`modules/api/ingress.py:184,213-241`） | DSN（依設計公開） | TLS |
+| bot、webapi → Sentry | 對外 | 443／HTTPS | DSN（依設計公開） | TLS |
 | Postgres 容器（pgBackRest）、restore test → R2 | 對外 | 443／S3 API（`deploy/vm/pgbackrest/pgbackrest.conf`、`docs/runbooks/offsite-dr.md:107-140`） | bucket 範圍的 R2 S3 憑證 | TLS；備份另以 `repo1-cipher-type=aes-256-cbc` 加密（`pgbackrest.conf:8`） |
 | `bfx-deploy` → GHCR | 對外 | 443／HTTPS `ghcr.io`，以 digest pull（`deploy/vm/ops/bfx_deploy.py:634`） | 匿名（package 是 public，2026-10-25 起不放 `ghcr.env`；有該檔時用它的 read-only token）（`bfx_deploy.py:2267-2272`；`docs/runbooks/deploy.md:187-188`） | TLS |
 | `bfx-deploy` → Docker Hub | 對外 | 443／HTTPS，只 pull allowlist 的 tailscale digest（`docker-compose.app.yml:144,169`） | 無 | TLS |
@@ -1061,7 +1061,7 @@ app 沒有自己的登入與 session（ADR 2026-10-15 D2）；強度與時效都
 | CLI `sudo bfx-op`（Tailscale SSH） | check mode 回 IdP 驗證 | 同上；GitHub 的 web session 還在時不會再問密碼與兩步驟驗證（廠商行為，推論，未實測） | 12 小時重新驗證（ADR D4d） |
 | `bfx-op halt`、Console 上的 shell | OCI Console Connection | OCI 帳號的密碼＋MFA | OCI Console 的 session |
 
-- **最低強度假設**：app 收不到 IdP 的 `acr`／`amr`／`auth_time`，一律假設最低強度（持有裝置＋一個可被釣魚的因子），不以 ADR D1 的「IdP 只用硬體金鑰」為前提，所以 UI 只有讀取與降低曝險的寫入（10a「動作的分界」）。
+- **最低強度假設**：app 收不到 IdP 的 `acr`／`amr`／`auth_time`，一律假設最低強度（持有裝置＋一個可被釣魚的因子），不以 ADR D1 的「IdP 只用硬體金鑰」為前提，所以經 webapi 的寫入有限（10a「動作的分界」）。
 - **各段時效的關係**：GitHub 的 web session 決定 check mode 回 IdP 時要不要重新輸入；node key 決定裝置能不能留在 tailnet（UI 與 SSH 都靠它）；check mode 的 12 小時只管 SSH。最短的一段不會延長其他段：node key 到期後，即使 GitHub session 還在，裝置也要重新登入 tailnet。
 - **允許的 operator 裝置**：一台 operator 的筆電（2026-10-24 `tailscale status --json`：除了主機節點 `oci-a1`，tailnet 沒有其他未加 tag 的節點）。新增裝置前先在這裡加列；admin console 的 Machines 出現不在清單上的裝置時，照下面的終止步驟處理，並換 GitHub 的密碼與 2FA。
 - **終止 operator 的存取**（裝置遺失、帳號疑似被盜）：

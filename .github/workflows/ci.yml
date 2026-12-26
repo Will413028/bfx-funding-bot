@@ -15,94 +15,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  frontend:
-    name: Frontend
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: frontend/package.json
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # The API contract (9k): backend/openapi.json and src/types/api.gen.ts are generated
-      # from the backend's response models and committed; a model change without them fails.
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.12.23"
-          # sha256 of uv-x86_64-unknown-linux-gnu.tar.gz (all these jobs run on x64).
-          checksum: "9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6"
-          enable-cache: true
-      - name: API contract is current (OpenAPI document and generated types)
-        run: |
-          uv run --project ../backend --frozen --no-dev python ../backend/scripts/dump_openapi.py
-          pnpm gen:api
-          git diff --exit-code -- ../backend/openapi.json src/types/api.gen.ts
-
-      - name: Type check
-        run: pnpm tsc --noEmit
-
-      - name: Lint
-        run: |
-          pnpm biome check --error-on-warnings src/
-          pnpm biome lint --error-on-warnings e2e/
-
-      - name: Dead code (knip)
-        run: pnpm knip
-
-      - name: Unit tests
-        run: pnpm vitest run --reporter=default --reporter=junit --outputFile.junit=junit/frontend.xml
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: junit-frontend
-          path: frontend/junit/frontend.xml
-          retention-days: 7
-          if-no-files-found: error
-
-  # Browser smoke against `next dev`: the pages render and the shell's navigation mounts.
-  e2e_smoke:
-    name: Frontend — e2e smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: frontend/package.json
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
-
-      - name: Smoke tests
-        run: pnpm exec playwright test e2e/smoke.spec.ts
-
   deploy_policy:
     name: Deploy config policy
     runs-on: ubuntu-latest
@@ -348,12 +260,12 @@ jobs:
           "$RUNNER_TEMP/squawk" --pg-version=18.0 "$RUNNER_TEMP/migration.sql"
 
   # Suppression counts must equal backend/quality-ratchet.json and the executed tests
-  # of the four jobs above must not drop below it; see scripts/quality_ratchet.py.
+  # of the three jobs above must not drop below it; see scripts/quality_ratchet.py.
   quality_ratchet:
     name: Quality ratchet
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [frontend, backend_unit, backend_gate, backend_integration]
+    needs: [backend_unit, backend_gate, backend_integration]
     # Run even when a needed job is skipped (integration skips fork PRs): a skipped
     # required check counts as passing, so the suppression and trailer checks must
     # not depend on it.
@@ -379,7 +291,7 @@ jobs:
       - name: Check the ratchet
         env:
           EVENT_NAME: ${{ github.event_name }}
-          # The executed-test count is only comparable when all four reports exist.
+          # The executed-test count is only comparable when all three reports exist.
           ALL_TESTS_RAN: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'cancelled') }}
         run: |
           args=()
@@ -395,7 +307,7 @@ jobs:
   # bfx-deploy on the VM deploys it. dev pushes and pull requests never release.
   release:
     name: Release images
-    needs: [frontend, e2e_smoke, deploy_policy, backend_unit, backend_gate, backend_integration, quality_ratchet]
+    needs: [deploy_policy, backend_unit, backend_gate, backend_integration, quality_ratchet]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -423,7 +335,7 @@ jobs:
     # image_os_updates, see there) succeeded or was skipped.
     name: gate (ci)
     if: always()
-    needs: [frontend, e2e_smoke, deploy_policy, backend_unit, backend_gate, backend_integration, migration_lint, quality_ratchet, release]
+    needs: [deploy_policy, backend_unit, backend_gate, backend_integration, migration_lint, quality_ratchet, release]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

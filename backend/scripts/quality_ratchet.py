@@ -7,7 +7,7 @@ Two numbers are locked in ``backend/quality-ratchet.json``:
   a new suppression fails, and so does removing one without lowering the lock, so the
   lock never drifts above the code.
 * ``tests_executed``: tests that ran (not skipped) in the CI JUnit reports of the
-  backend unit, gate and integration jobs and the frontend vitest job, summed. The
+  backend unit, gate and integration jobs, summed. The
   count must be at least the lock (raise the lock when it grows).
 
 A pull request that loosens the lock (raises a suppression count or lowers the test
