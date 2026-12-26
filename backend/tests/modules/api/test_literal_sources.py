@@ -59,10 +59,10 @@ SOURCES: dict[tuple[str, str], Callable[[], frozenset[object]]] = {
     ("CurrencyRequest", "action"): lambda: values(CurrencyAction),
     ("CurrencyRequest", "state"): lambda: values(RequestState),
     # The one value a queued request reports; the intersection is empty if the type drops it.
-    ("KillRequested", "action"): lambda: frozenset({"kill"}) & values(TradingAction),
-    ("KillRequested", "state"): lambda: frozenset({"requested"}) & values(RequestState),
-    ("CurrencyDisableRequested", "action"): lambda: frozenset({"disable"}) & values(CurrencyAction),
-    ("CurrencyDisableRequested", "state"): lambda: frozenset({"requested"}) & values(RequestState),
+    ("TradingControlRequested", "action"): lambda: values(TradingAction),
+    ("TradingControlRequested", "state"): lambda: frozenset({"requested"}) & values(RequestState),
+    ("CurrencyRequested", "action"): lambda: values(CurrencyAction),
+    ("CurrencyRequested", "state"): lambda: frozenset({"requested"}) & values(RequestState),
     # schemas: domain types, and two narrowings of them.
     ("ExchangeAccountResponse", "lifecycle_status"): lambda: (
         values(AccountLifecycleStatus) - {"retired"}),  # the list query excludes retired

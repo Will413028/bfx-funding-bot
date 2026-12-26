@@ -10,7 +10,7 @@ UNKNOWN 與金額指紋、自動保護、Kill switch）。決策來源：ADR 202
 | 層 | 控制 | 效果 |
 |---|---|---|
 | 每筆單 | CapitalPolicy 的包絡（§2） | 單筆上限、天期、open offer 數、利率下限；超出就不送 |
-| 每幣別 | policy `enabled`（§2：啟用只走 CLI，停用 CLI 或 UI） | `false`：不掛新單，撤掉該幣別的受管 offer；已成交借款照常到期 |
+| 每幣別 | policy `enabled`（§2：CLI 或 webapi） | `false`：不掛新單，撤掉該幣別的受管 offer；已成交借款照常到期 |
 | 帳戶 | `trading_state` `ACTIVE`／`HALTED` | `HALTED`：所有幣別不掛新單，planner 撤掉受管 offer |
 
 `trading_state` 的 cause：`operator`（人）或 `auto`（自動保護，§4）。讀不到狀態或從未記錄任何決策
@@ -30,11 +30,11 @@ bot、webapi 與 owner 腳本開機時各讀一次：表或列缺失、值不是
 
 所有每幣別設定都是 DB 裡有版本的 CapitalPolicy，每次改動產生一個新 revision（舊的保留）。
 
-### 啟用／停用幣別：啟用只走 CLI，停用 CLI 或 UI
+### 啟用／停用幣別：CLI 或 webapi
 
 ```bash
-sudo bfx-op enable fUST --reason "為什麼啟用"     # 只走 CLI（ADR 2026-10-15 D4）
-sudo bfx-op disable fUST --reason "為什麼停用"    # CLI 或 UI 都可以
+sudo bfx-op enable fUST --reason "為什麼啟用"     # CLI 或 webapi（ADR 2026-12-27）
+sudo bfx-op disable fUST --reason "為什麼停用"    # CLI、webapi 或本 repo 的 UI
 sudo bfx-op status                                # 每個幣別的啟用、包絡與最近的請求
 ```
 
@@ -101,10 +101,10 @@ python -m scripts.amend_capital_policy --exchange-account-id UUID \
 
 ## 3. 帳戶停止與恢復
 
-### 主要：CLI（`sudo bfx-op`）；UI 只能 kill
+### 主要：CLI（`sudo bfx-op`）或 webapi；本 repo 的 UI 只有 kill
 
 ```bash
-sudo bfx-op resume --reason "為什麼恢復"   # 只走 CLI（ADR 2026-10-15 D4）
+sudo bfx-op resume --reason "為什麼恢復"   # CLI 或 webapi（ADR 2026-12-27）
 sudo bfx-op kill --reason "為什麼停"       # CLI 或 UI
 sudo bfx-op status                         # 交易狀態、本次停機的 cancel-all、最近的請求
 ```
@@ -119,9 +119,9 @@ webapi 停著時 CLI 照樣能用（它是 one-off container，直接連 Postgre
 | `kill`（UI：Kill switch…，輸入 `KILL`） | `HALTED/operator` ＋ 每個幣別的 venue cancel-all，**連你在 Bitfinex 網頁手動掛的單也會撤**；已成交借款不受影響。等待中的其他請求標成 `superseded_by_kill`。kill 有自己的佇列、優先處理。已經 HALTED 時再送一次 ＝ 重試 cancel-all |
 
 `status` 與 UI 面板的「本次停機的 venue 撤單」顯示 `funding_cancel_all_audit` 的結果（kill 請求觸發的列帶該請求的 `operator_request_id`，`/admin/halt` 與自動保護為 NULL）；不完整時重試 kill 或到
-Bitfinex 手動撤單。**恢復只有 CLI 這一條路**（ADR 2026-10-15 D4）：UI 沒有恢復按鈕，HALTED 時只顯示 CLI 指令；
-webapi 沒有 resume 端點，資料庫的 trigger 也拒絕 table owner 與 `bfx_operator` 以外的 role 排入 `resume`
-（migration `36e59526f8cf`）；static token 不能恢復。
+Bitfinex 手動撤單。**恢復走 CLI 或 webapi 的 `trading-control/resume`**（ADR 2026-12-27）：本 repo 的 UI 沒有恢復按鈕，HALTED 時只顯示 CLI 指令；
+資料庫的 trigger 拒絕 table owner、`bfx_operator` 與 `bfx_webapi` 以外的 role 排入 `resume`
+（migration `b8e2c5a1f647`）；static token 不能恢復。
 
 ### 緊急備用：`sudo bfx-op halt`（只能降低曝險）
 
@@ -809,7 +809,7 @@ kill 的 cancel-all）被拒：
 | host tailscaled | 可用（入口節點在自己的容器裡） | 不可用 | 可用 |
 | Postgres、docker | 不可用 | 不可用 | 可用（只做主機修復） |
 
-「web UI」欄只指 kill、停用幣別與各種讀取；resume、啟用幣別、UNKNOWN 裁決與換憑證不論哪個元件壞了都只走 `bfx-op`
+「web UI」欄指 kill、resume、啟停幣別（ADR 2026-12-27）與各種讀取；UNKNOWN 裁決與換憑證不論哪個元件壞了都只走 `bfx-op`
 （ADR 2026-10-15 D4），web UI 可用時也一樣。
 
 Tailscale 不通時：

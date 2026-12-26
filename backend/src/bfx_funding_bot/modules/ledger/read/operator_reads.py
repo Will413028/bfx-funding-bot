@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
 from bfx_funding_bot.modules.ledger import (
+    LoanView,
     OfferState,
     OfferView,
     PositionView,
@@ -39,6 +40,7 @@ from bfx_funding_bot.modules.ledger.tables import (
     QuarantineOpeningRow,
     SubmissionAttemptJournalRow,
     TransportOutcomeJournalRow,
+    VenueCreditMirrorRow,
     VenueOfferMirrorRow,
 )
 
@@ -410,6 +412,30 @@ class LedgerOperatorReads:
                 last_reconciled_at_ms=accepted_at_ms,
             )
             for symbol, available, offered, credits in rows.tuples()
+        )
+
+    async def list_loans(self, session: AsyncSession, scope: Scope) -> tuple[LoanView, ...]:
+        rows = await session.execute(
+            select(
+                VenueCreditMirrorRow.source_kind,
+                VenueCreditMirrorRow.venue_credit_id,
+                VenueCreditMirrorRow.symbol,
+                VenueCreditMirrorRow.amount,
+                VenueCreditMirrorRow.rate,
+                VenueCreditMirrorRow.period_days,
+                VenueCreditMirrorRow.mts_opening,
+            )
+            .where(
+                VenueCreditMirrorRow.exchange_account_id == scope.exchange_account_id,
+                VenueCreditMirrorRow.present_in_latest_accepted_snapshot.is_(True),
+            )
+            .order_by(VenueCreditMirrorRow.mts_opening, VenueCreditMirrorRow.venue_credit_id)
+        )
+        # Lent funds are a loan until a borrower uses them in a position, then a credit; the
+        # two id sequences are separate, so the kind is part of the key.
+        return tuple(
+            LoanView(f"{kind}:{venue_id}", symbol, amount, rate, period_days, opened_at_ms)
+            for kind, venue_id, symbol, amount, rate, period_days, opened_at_ms in rows.tuples()
         )
 
     async def list_offers(  # noqa: C901

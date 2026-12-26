@@ -8,6 +8,7 @@ archived legacy ``event_log``, which only PostgreSQL has: their paging, scope, f
 are covered by ``tests/integration/test_ledger_execution_history.py``; here only the limit cap
 and the operator gate.
 """
+import time
 from decimal import Decimal
 from uuid import UUID
 
@@ -26,7 +27,8 @@ from bfx_funding_bot.modules.accounts.tables import ExchangeAccount
 from bfx_funding_bot.modules.api.deps import ReadModels, get_session
 from bfx_funding_bot.modules.api.projections import _ACTIVE_CLAIM_STATES, build_projections_router
 from bfx_funding_bot.modules.api.ratelimit import shared_rate_limit_dependency
-from bfx_funding_bot.modules.ledger import OfferView, PositionView, Scope
+from bfx_funding_bot.modules.ledger import LoanView, OfferView, PositionView, Scope
+from bfx_funding_bot.modules.live_validation.tables import FundingInterestPaymentRow
 from tests.ingress_support import attach_ingress
 
 _ACCOUNT_ID = UUID("550e8400-e29b-41d4-a716-446655440000")
@@ -51,6 +53,13 @@ class _Reads:
             PositionView("fUSD", Decimal("0"), Decimal("0"), Decimal("0"), 0, 1000, None),
             PositionView("fUST", Decimal("11.5"), Decimal("22.25"), Decimal("2314.03"),
                          3, 1000, 2000),
+        )
+
+    async def list_loans(self, session, scope):
+        self.calls.append(("loans", scope, None))
+        return (
+            LoanView("credit:7", "fUST", Decimal("200.00"), Decimal("0.00022"), 2, 1000),
+            LoanView("loan:7", "fUST", Decimal("10"), None, None, None),
         )
 
     async def list_offers(self, session, scope, *, states):
@@ -159,6 +168,49 @@ def test_position_responses_omit_event_seq_fields(app_client):
     for position in positions:
         assert "lastEventSeq" not in position
         assert "last_event_seq" not in position
+
+
+def test_loans_keep_the_daily_rate_as_text(app_client, reads):
+    resp = app_client.get(f"/api/v1/exchange-accounts/{_ACCOUNT_ID}/loans")
+    assert resp.status_code == 200
+    assert reads.calls == [("loans", _SCOPE, None)]
+    assert resp.json()["data"] == [
+        {"loanKey": "credit:7", "symbol": "fUST", "amount": "200", "rate": "0.00022",
+         "periodDays": 2, "openedAtMs": 1000},
+        {"loanKey": "loan:7", "symbol": "fUST", "amount": "10", "rate": None,
+         "periodDays": None, "openedAtMs": None},
+    ]
+
+
+async def test_interest_is_this_accounts_payments_in_the_window_oldest_first(app_client, factory):
+    now, day = int(time.time() * 1000), 86_400_000
+    other = UUID("550e8400-e29b-41d4-a716-446655440001")
+    async with factory.begin() as session:
+        session.add_all(
+            FundingInterestPaymentRow(
+                exchange_account_id=account, ledger_id=ledger_id, currency="UST",
+                mts=now - age * day, amount=Decimal(amount), balance=Decimal("1000"),
+                description="Margin Funding Payment",
+            )
+            for account, ledger_id, age, amount in (
+                (_ACCOUNT_ID, 2, 1, "0.51"), (_ACCOUNT_ID, 1, 2, "0.49"),
+                (_ACCOUNT_ID, 3, 40, "9"), (other, 4, 1, "7"),
+            )
+        )
+    path = f"/api/v1/exchange-accounts/{_ACCOUNT_ID}/interest"
+    data = app_client.get(path, params={"days": 30}).json()["data"]
+    assert [(p["paymentId"], p["currency"], p["amount"]) for p in data] == [
+        ("1", "UST", "0.49"), ("2", "UST", "0.51")]
+    assert data[1]["paidAtMs"] == now - day
+    assert len(app_client.get(path).json()["data"]) == 3
+    assert app_client.get(path, params={"days": 0}).status_code == 422
+    assert app_client.get(path, params={"days": 401}).status_code == 422
+
+
+def test_loans_and_interest_need_the_operator(anon_client):
+    for name in ("loans", "interest"):
+        response = anon_client.get(f"/api/v1/exchange-accounts/{_ACCOUNT_ID}/{name}")
+        assert response.status_code == 401, name
 
 
 def test_offers_default_active_only_desc(app_client, reads):

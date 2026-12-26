@@ -14,12 +14,16 @@
 
 ## 2. 停止曝險
 
+先看是不是有人拿到營運入口（operator 裝置、tailnet 身分、webapi，或 tailnet policy 授予 operator capability 的其他節點）。
+是的話先做第 3 點再做第 1 點：能連到 webapi 的人也能 resume（ADR 2026-12-27），入口還開著時 kill 會被解除。
+
 1. 停止交易並撤單：`sudo bfx-op kill --reason "security incident"`（`operations.md`「3. 帳戶停止與恢復」）。
    CLI 不能用時用 UI 的 Kill switch；兩者都不能用時，到 Bitfinex 網頁手動撤單。
 2. 懷疑 Bitfinex key 外洩：直接在 Bitfinex 刪除那把 key。key 沒有 withdraw 權限，但仍能掛單與撤單。
    刪除後 bot 進入憑證恢復模式，不再送單（`operations.md`「11. 換交易所憑證」最後一段）。
-3. 懷疑 operator 裝置或 tailnet 身分外洩：在 Tailscale admin console 移除該裝置，必要時暫停營運入口：
-   `sudo docker stop bfx-tailscale`（UI 停用，bot 不受影響）。
+3. 懷疑 operator 裝置或 tailnet 身分外洩：先暫停營運入口 `sudo docker stop bfx-tailscale`（UI 停用，bot 不受影響），
+   再在 Tailscale admin console 移除該裝置或節點。懷疑 webapi 被入侵時改停 `sudo docker stop bfx-webapi`。
+   做完第 1 點後用 `sudo bfx-op status` 確認仍是 `HALTED`。
 4. 懷疑主機被入侵：保持 kill，先做第 3 節，再依 `offsite-dr.md` 在新主機重建，新主機的秘密一律換新值。
 5. 懷疑 GitHub 帳號或 CI 被盜：先停自動部署，`sudo systemctl stop bfx-deploy.timer`（[deploy §7](deploy.md#7-暫停自動部署)）。
    `bfx-deploy` 每 5 分鐘部署最新的綠燈 `main`，provenance 驗證只證明 image 由本 repo 的 release workflow 產生，

@@ -193,6 +193,11 @@ EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
     key: cols - {"deployment_environment", "credit_history_complete", "credit_history_pages"}
     for key, cols in REVERSIBLE_COLUMNS.items() if key not in (_REQUEST_INSERT, _CREDIT_ENDS)}
 EXPECTED_COLUMNS[_BASIS_SYMBOL] = EXPECTED_COLUMNS[_BASIS_SYMBOL] - {"unattributed_credits"}
+# b8e2c5a1f647: the web API lists the loans in force.
+EXPECTED_COLUMNS["venue_credit_mirror", "SELECT"] = {
+    "exchange_account_id", "venue_credit_id", "source_kind", "symbol", "amount", "rate",
+    "period_days", "mts_opening", "present_in_latest_accepted_snapshot",
+}
 # Before e4f5a6b7c8d9 revoked it, the web API could still insert the pre-switch evidence column.
 PRE_CONTRACT_COLUMNS = {
     **REVERSIBLE_COLUMNS,

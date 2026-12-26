@@ -364,6 +364,105 @@
         }
       }
     },
+    "/api/v1/exchange-accounts/{exchange_account_id}/loans": {
+      "get": {
+        "tags": [
+          "projections"
+        ],
+        "summary": "Account Loans",
+        "operationId": "account_loans_api_v1_exchange_accounts__exchange_account_id__loans_get",
+        "parameters": [
+          {
+            "name": "exchange_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Exchange Account Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_list_LoanResponse__"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/exchange-accounts/{exchange_account_id}/interest": {
+      "get": {
+        "tags": [
+          "projections"
+        ],
+        "summary": "Account Interest",
+        "description": "The payments of the last ``days`` times 24 hours, oldest first.",
+        "operationId": "account_interest_api_v1_exchange_accounts__exchange_account_id__interest_get",
+        "parameters": [
+          {
+            "name": "exchange_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Exchange Account Id"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 400,
+              "minimum": 1,
+              "default": 62,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_list_InterestPaymentResponse__"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/exchange-accounts/{exchange_account_id}/offers": {
       "get": {
         "tags": [
@@ -767,7 +866,60 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope_KillRequested_"
+                  "$ref": "#/components/schemas/Envelope_TradingControlRequested_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/exchange-accounts/{exchange_account_id}/trading-control/resume": {
+      "post": {
+        "tags": [
+          "trading-control"
+        ],
+        "summary": "Request Resume",
+        "operationId": "request_resume_api_v1_exchange_accounts__exchange_account_id__trading_control_resume_post",
+        "parameters": [
+          {
+            "name": "exchange_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Exchange Account Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControlBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_TradingControlRequested_"
                 }
               }
             }
@@ -830,7 +982,70 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope_CurrencyDisableRequested_"
+                  "$ref": "#/components/schemas/Envelope_CurrencyRequested_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/exchange-accounts/{exchange_account_id}/trading-control/currencies/{symbol}/enable": {
+      "post": {
+        "tags": [
+          "trading-control"
+        ],
+        "summary": "Request Currency Enable",
+        "operationId": "request_currency_enable_api_v1_exchange_accounts__exchange_account_id__trading_control_currencies__symbol__enable_post",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^f[A-Z0-9]{2,15}$",
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "exchange_account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Exchange Account Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControlBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_CurrencyRequested_"
                 }
               }
             }
@@ -1425,36 +1640,6 @@
         ],
         "title": "ControlBody"
       },
-      "CurrencyDisableRequested": {
-        "properties": {
-          "request_id": {
-            "type": "string",
-            "title": "Request Id"
-          },
-          "symbol": {
-            "type": "string",
-            "title": "Symbol"
-          },
-          "action": {
-            "type": "string",
-            "const": "disable",
-            "title": "Action"
-          },
-          "state": {
-            "type": "string",
-            "const": "requested",
-            "title": "State"
-          }
-        },
-        "type": "object",
-        "required": [
-          "request_id",
-          "symbol",
-          "action",
-          "state"
-        ],
-        "title": "CurrencyDisableRequested"
-      },
       "CurrencyPolicy": {
         "properties": {
           "symbol": {
@@ -1606,6 +1791,39 @@
         ],
         "title": "CurrencyRequest"
       },
+      "CurrencyRequested": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "title": "Request Id"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "enable",
+              "disable"
+            ],
+            "title": "Action"
+          },
+          "state": {
+            "type": "string",
+            "const": "requested",
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "request_id",
+          "symbol",
+          "action",
+          "state"
+        ],
+        "title": "CurrencyRequested"
+      },
       "DeployedBuild": {
         "properties": {
           "backend_digest": {
@@ -1739,18 +1957,6 @@
         ],
         "title": "Envelope[AccountConfigDraftResponse]"
       },
-      "Envelope_CurrencyDisableRequested_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/CurrencyDisableRequested"
-          }
-        },
-        "type": "object",
-        "required": [
-          "data"
-        ],
-        "title": "Envelope[CurrencyDisableRequested]"
-      },
       "Envelope_CurrencyRequest_": {
         "properties": {
           "data": {
@@ -1763,6 +1969,18 @@
         ],
         "title": "Envelope[CurrencyRequest]"
       },
+      "Envelope_CurrencyRequested_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CurrencyRequested"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[CurrencyRequested]"
+      },
       "Envelope_FundingStatus_": {
         "properties": {
           "data": {
@@ -1774,18 +1992,6 @@
           "data"
         ],
         "title": "Envelope[FundingStatus]"
-      },
-      "Envelope_KillRequested_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/KillRequested"
-          }
-        },
-        "type": "object",
-        "required": [
-          "data"
-        ],
-        "title": "Envelope[KillRequested]"
       },
       "Envelope_ProfileResponse_": {
         "properties": {
@@ -1835,6 +2041,18 @@
         ],
         "title": "Envelope[TradingControlRequest]"
       },
+      "Envelope_TradingControlRequested_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TradingControlRequested"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[TradingControlRequested]"
+      },
       "Envelope_UncertaintyResponse_": {
         "properties": {
           "data": {
@@ -1878,6 +2096,38 @@
           "data"
         ],
         "title": "Envelope[list[ExchangeAccountResponse]]"
+      },
+      "Envelope_list_InterestPaymentResponse__": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/InterestPaymentResponse"
+            },
+            "type": "array",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[list[InterestPaymentResponse]]"
+      },
+      "Envelope_list_LoanResponse__": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/LoanResponse"
+            },
+            "type": "array",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Envelope[list[LoanResponse]]"
       },
       "Envelope_list_OfferClaimResponse__": {
         "properties": {
@@ -2207,30 +2457,94 @@
         ],
         "title": "HaltStatus"
       },
-      "KillRequested": {
+      "InterestPaymentResponse": {
         "properties": {
-          "request_id": {
+          "paymentId": {
             "type": "string",
-            "title": "Request Id"
+            "title": "Paymentid"
           },
-          "action": {
+          "currency": {
             "type": "string",
-            "const": "kill",
-            "title": "Action"
+            "title": "Currency"
           },
-          "state": {
+          "paidAtMs": {
+            "type": "integer",
+            "title": "Paidatms"
+          },
+          "amount": {
             "type": "string",
-            "const": "requested",
-            "title": "State"
+            "title": "Amount"
           }
         },
         "type": "object",
         "required": [
-          "request_id",
-          "action",
-          "state"
+          "paymentId",
+          "currency",
+          "paidAtMs",
+          "amount"
         ],
-        "title": "KillRequested"
+        "title": "InterestPaymentResponse",
+        "description": "One interest payment into the funding wallet, net of the venue's fee."
+      },
+      "LoanResponse": {
+        "properties": {
+          "loanKey": {
+            "type": "string",
+            "title": "Loankey"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          },
+          "periodDays": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Perioddays"
+          },
+          "openedAtMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openedatms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loanKey",
+          "symbol",
+          "amount",
+          "rate",
+          "periodDays",
+          "openedAtMs"
+        ],
+        "title": "LoanResponse",
+        "description": "One loan in force. ``rate`` is per day; it ends ``periodDays`` after ``openedAtMs`` at\nthe latest, because a borrower may return it early."
       },
       "OfferClaimResponse": {
         "properties": {
@@ -2671,6 +2985,34 @@
           "outcome_reason"
         ],
         "title": "TradingControlRequest"
+      },
+      "TradingControlRequested": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "title": "Request Id"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "resume",
+              "kill"
+            ],
+            "title": "Action"
+          },
+          "state": {
+            "type": "string",
+            "const": "requested",
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "request_id",
+          "action",
+          "state"
+        ],
+        "title": "TradingControlRequested"
       },
       "TradingStateView": {
         "properties": {

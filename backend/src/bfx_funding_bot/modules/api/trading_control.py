@@ -1,16 +1,14 @@
-"""Operator trading control: kill and per-currency disable; resume and enabling a currency
-go through the operator CLI only (ADR 2026-10-15 D4).
+"""Operator trading control: kill and resume, and disabling and enabling a currency.
 
-Reached only through the frontend BFF, which requires an MFA-verified operator
-session before it mints the JWT this router checks (lending envelope ADR
-2026-09-25 D4). The web API holds no write on the trading state or the venue:
+Resume and enable are here since ADR 2026-12-27; adjudicating an UNKNOWN and replacing a
+credential stay with the operator CLI (ADR 2026-10-15 D4). The caller is the operator the
+tailnet policy names (``core.auth``). The web API holds no write on the trading state or the venue:
 it queues an operator request (``execution.operator_requests``) and returns
 202; the account daemon re-checks the operator, applies it under the account
 lock and records the outcome, which ``GET .../requests/{id}`` and the overview
 report -- the CLI's resume and enable requests included. No action depends on which
 build is running. The checks and the queueing are ``execution.operator_commands``,
-shared with the operator CLI; this router maps their refusals to HTTP. The database
-refuses the web API's role a resume or an enable too (a trigger, 36e59526f8cf).
+shared with the operator CLI; this router maps their refusals to HTTP.
 
 The per-currency ``enabled`` flag of the applied CapitalPolicy is the everyday
 stop (ADR D4). Its requests go to their own outbox (``capital_policy_requests``,
@@ -23,7 +21,7 @@ from __future__ import annotations
 import os
 import re
 import time
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path
@@ -159,16 +157,16 @@ class TradingControlOverview(ResponseModel):
     currencies: list[CurrencyPolicy]
 
 
-class KillRequested(ResponseModel):
+class TradingControlRequested(ResponseModel):
     request_id: str
-    action: Literal["kill"]
+    action: TradingAction
     state: Literal["requested"]
 
 
-class CurrencyDisableRequested(ResponseModel):
+class CurrencyRequested(ResponseModel):
     request_id: str
     symbol: str
-    action: Literal["disable"]
+    action: CurrencyAction
     state: Literal["requested"]
 
 
@@ -183,6 +181,36 @@ def _running_identity() -> BuildIdentity:
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+_Account = Annotated[ExchangeAccountContext, Depends(require_account_member)]
+_Session = Annotated[AsyncSession, Depends(get_session)]
+_Symbol = Annotated[str, Path(pattern=SYMBOL_PATTERN)]
+
+
+async def _request_control(action: TradingAction, body: ControlBody,
+                           context: ExchangeAccountContext, session: AsyncSession,
+                           ) -> Envelope[TradingControlRequested]:
+    try:
+        request_id = await commands.request_trading_control(
+            session, context, action=action, reason=body.reason, now_ms=_now_ms())
+    except OperatorCommandError as exc:
+        raise command_error(exc, context=context) from exc
+    return Envelope(data=TradingControlRequested(request_id=str(request_id), action=action,
+                                                 state="requested"))
+
+
+async def _request_currency(action: CurrencyAction, symbol: str, body: ControlBody,
+                            context: ExchangeAccountContext, session: AsyncSession,
+                            ) -> Envelope[CurrencyRequested]:
+    try:
+        request_id = await commands.request_currency(
+            session, context, symbol=symbol, action=action, reason=body.reason,
+            now_ms=_now_ms())
+    except OperatorCommandError as exc:
+        raise command_error(exc, context=context) from exc
+    return Envelope(data=CurrencyRequested(
+        request_id=str(request_id), symbol=symbol, action=action, state="requested"))
 
 
 def build_trading_control_router() -> APIRouter:
@@ -212,33 +240,24 @@ def build_trading_control_router() -> APIRouter:
         ))
 
     @router.post("/kill", status_code=202)
-    async def request_kill(body: ControlBody,
-                           context: ExchangeAccountContext = Depends(require_account_member),  # noqa: B008
-                           session: AsyncSession = Depends(get_session),  # noqa: B008
-                           ) -> Envelope[KillRequested]:
-        try:
-            request_id = await commands.request_trading_control(
-                session, context, action="kill", reason=body.reason, now_ms=_now_ms())
-        except OperatorCommandError as exc:
-            raise command_error(exc, context=context) from exc
-        return Envelope(data=KillRequested(request_id=str(request_id), action="kill",
-                                           state="requested"))
+    async def request_kill(body: ControlBody, context: _Account, session: _Session,
+                           ) -> Envelope[TradingControlRequested]:
+        return await _request_control("kill", body, context, session)
+
+    @router.post("/resume", status_code=202)
+    async def request_resume(body: ControlBody, context: _Account, session: _Session,
+                             ) -> Envelope[TradingControlRequested]:
+        return await _request_control("resume", body, context, session)
 
     @router.post("/currencies/{symbol}/disable", status_code=202)
-    async def request_currency_disable(
-            body: ControlBody,
-            symbol: str = Path(pattern=SYMBOL_PATTERN),
-            context: ExchangeAccountContext = Depends(require_account_member),  # noqa: B008
-            session: AsyncSession = Depends(get_session),  # noqa: B008
-            ) -> Envelope[CurrencyDisableRequested]:
-        try:
-            request_id = await commands.request_currency(
-                session, context, symbol=symbol, action="disable", reason=body.reason,
-                now_ms=_now_ms())
-        except OperatorCommandError as exc:
-            raise command_error(exc, context=context) from exc
-        return Envelope(data=CurrencyDisableRequested(
-            request_id=str(request_id), symbol=symbol, action="disable", state="requested"))
+    async def request_currency_disable(body: ControlBody, symbol: _Symbol, context: _Account,
+                                       session: _Session) -> Envelope[CurrencyRequested]:
+        return await _request_currency("disable", symbol, body, context, session)
+
+    @router.post("/currencies/{symbol}/enable", status_code=202)
+    async def request_currency_enable(body: ControlBody, symbol: _Symbol, context: _Account,
+                                      session: _Session) -> Envelope[CurrencyRequested]:
+        return await _request_currency("enable", symbol, body, context, session)
 
     @router.get("/currency-requests/{request_id}")
     async def get_currency_request(
