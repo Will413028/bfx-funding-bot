@@ -125,13 +125,14 @@ class PeriodPricer:
     ) -> PriceDecision | BlockedExecution:
         """The rate to offer at, in whole ticks; `traded_rate` None prices off the book alone.
 
-        A bid is taken when it pays what the offer would otherwise go out at, or the traded
-        rate when there is no ask to follow; without a traded rate the test is the signal
-        rate, as in `price`.
+        A bid never sets the rate. The venue's book can show one far above the market that
+        nothing fills, and an offer sent at its rate would rest there unfilled. A bid that
+        does pay this rate takes the offer at once, and stands in for a missing ask.
         """
         book = self.price(candidate=candidate, snapshot=snapshot)
         if traded_rate is None:
-            return self._book_alone(book)
+            return (book if isinstance(book, BlockedExecution)
+                    else replace(book, rate=self._whole_ticks(book.rate)))
         if (
             isinstance(book, BlockedExecution)
             and book.reason is not BlockReason.INSUFFICIENT_PERIOD_DEPTH
@@ -161,8 +162,8 @@ class PeriodPricer:
             and (rate := _decimal(level.rate)) >= target
         ]
         if bids:
-            return PriceDecision(self._whole_ticks(max(bids)), PriceBranch.TAKER,
-                                 {**evidence, "bid_rate": str(max(bids))})
+            return PriceDecision(
+                target, PriceBranch.TAKER, {**evidence, "bid_rate": str(max(bids))})
         if competitive is None:
             return _blocked(candidate, BlockReason.INSUFFICIENT_PERIOD_DEPTH, "exact_period_ask")
         if traded_rate > competitive:
@@ -170,16 +171,6 @@ class PeriodPricer:
         signal_rate = _required_decimal(candidate.offer_rate, "offer_rate")
         branch = PriceBranch.UNDERCUT if competitive >= signal_rate else PriceBranch.RAISE
         return PriceDecision(target, branch, evidence)
-
-    def _book_alone(
-        self, book: PriceDecision | BlockedExecution,
-    ) -> PriceDecision | BlockedExecution:
-        """`price`'s answer in whole ticks, with a taken bid at the bid's own rate."""
-        if isinstance(book, BlockedExecution):
-            return book
-        taker = book.branch is PriceBranch.TAKER
-        rate = Decimal(str(book.evidence["bid_rate"])) if taker else book.rate
-        return replace(book, rate=self._whole_ticks(rate))
 
     def _whole_ticks(self, rate: Decimal) -> Decimal:
         """Rounded down to the tick: an UNKNOWN submit is matched by the exact rate."""
