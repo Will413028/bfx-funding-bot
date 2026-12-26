@@ -697,5 +697,74 @@
     "body": {
       "data": []
     }
+  },
+  "currency_enable": {
+    "status": 202,
+    "body": {
+      "data": {
+        "request_id": "44444444-4444-4444-8444-44444444444a",
+        "symbol": "fUST",
+        "action": "enable",
+        "state": "requested"
+      }
+    }
+  },
+  "resume": {
+    "status": 202,
+    "body": {
+      "data": {
+        "request_id": "44444444-4444-4444-8444-44444444444a",
+        "action": "resume",
+        "state": "requested"
+      }
+    }
+  },
+  "loans_empty": {
+    "status": 200,
+    "body": {
+      "data": []
+    }
+  },
+  "interest_empty": {
+    "status": 200,
+    "body": {
+      "data": []
+    }
+  },
+  "loans": {
+    "status": 200,
+    "body": {
+      "data": [
+        {
+          "loanKey": "credit:7",
+          "symbol": "fUST",
+          "amount": "2314.03",
+          "rate": "0.00022",
+          "periodDays": 2,
+          "openedAtMs": 1000
+        },
+        {
+          "loanKey": "loan:7",
+          "symbol": "fUST",
+          "amount": "10",
+          "rate": null,
+          "periodDays": null,
+          "openedAtMs": null
+        }
+      ]
+    }
+  },
+  "interest": {
+    "status": 200,
+    "body": {
+      "data": [
+        {
+          "paymentId": "7",
+          "currency": "UST",
+          "paidAtMs": 4102444800000,
+          "amount": "0.51"
+        }
+      ]
+    }
   }
 }

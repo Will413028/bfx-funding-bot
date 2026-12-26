@@ -117,6 +117,26 @@ async def test_positions_use_only_the_latest_basis(book) -> None:
 
 
 @pytest.mark.asyncio
+async def test_loans_are_the_ones_still_in_force(book) -> None:
+    """Read as the web API's role: a loan the latest snapshot no longer lists is gone."""
+    async def loans(scope: Scope):
+        async with _webapi(book) as session:
+            return await READS.list_loans(session, scope)
+
+    await book.accept(_observation("1000", credits=(
+        _credit("c1", "300", opening=101_100), _credit("c2", "50", opening=101_050))))
+    assert [(v.loan_key, v.symbol, v.amount) for v in await loans(book.scope)] == [
+        ("credit:c2", "fUST", Decimal("50")), ("credit:c1", "fUST", Decimal("300"))]
+    await book.accept(
+        _observation("1050", credits=(_credit("c1", "300", opening=101_100),)),
+        started=10, finished=11, confirmed=12,
+    )
+    (loan,) = await loans(book.scope)
+    assert (loan.loan_key, loan.opened_at_ms) == ("credit:c1", 101_100)
+    assert await loans(Scope(uuid4())) == ()
+
+
+@pytest.mark.asyncio
 async def test_positions_are_scoped(book) -> None:
     await book.accept(_observation("1000", credits=(_credit("c1", "50", opening=101_100),)))
     other = Scope(uuid4())

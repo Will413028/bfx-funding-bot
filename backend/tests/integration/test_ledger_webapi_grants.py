@@ -88,11 +88,16 @@ ALLOWED: dict[str, set[str]] = {
         "amount_original", "amount_remaining", "mts_updated",
         "present_in_latest_accepted_snapshot",
     },
+    # b8e2c5a1f647
+    "venue_credit_mirror": {
+        "exchange_account_id", "venue_credit_id", "source_kind", "symbol", "amount", "rate",
+        "period_days", "mts_opening", "present_in_latest_accepted_snapshot",
+    },
 }
 # Ledger tables the web API must not read at all.
 UNGRANTED = (
     "ledger_observation_wallet", "ledger_observation_credit",
-    "ledger_observation_trade", "venue_credit_mirror", "quarantine_member",
+    "ledger_observation_trade", "quarantine_member",
     "accepted_capital_basis_cell", "accepted_capital_basis_credit_cell",
 )
 # Evidence-bearing columns that stay denied whatever else is granted.
@@ -119,6 +124,7 @@ DENIED = (
     ("quarantine_opening", "evidence"),
     ("execution_resolution_journal", "evidence"),
     ("execution_resolution_journal", "observation_id"),
+    ("venue_credit_mirror", "flags"),
 )
 
 

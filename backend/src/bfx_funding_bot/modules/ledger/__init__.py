@@ -1069,6 +1069,18 @@ class PositionView:
 
 
 @dataclass(frozen=True, slots=True)
+class LoanView:
+    """One loan in force, as the latest accepted snapshot has it. ``rate`` is per day."""
+
+    loan_key: str
+    symbol: str
+    amount: Decimal
+    rate: Decimal | None
+    period_days: int | None
+    opened_at_ms: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class OfferView:
     """One managed offer. ``offer_key`` is opaque and stable for the offer's life."""
 
@@ -1108,6 +1120,10 @@ class OperatorReads(Protocol):
         self, session: AsyncSession, scope: Scope
     ) -> tuple[PositionView, ...]:
         """One view per symbol, ordered by symbol."""
+        ...
+
+    async def list_loans(self, session: AsyncSession, scope: Scope) -> tuple[LoanView, ...]:
+        """The loans in force, oldest first."""
         ...
 
     async def list_offers(
@@ -1371,6 +1387,7 @@ __all__ = [
     "LedgerUncertainties",
     "LiveManagedOffer",
     "LiveOffer",
+    "LoanView",
     "LockedCancelGuard",
     "LockedCommandGuard",
     "LongTenorCredit",

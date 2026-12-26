@@ -796,7 +796,7 @@ account proxy/MFA，webapi 只需既有 membership/account SELECT grants，向 d
 缺 policy、disabled、halt 分別顯示；Decimal 保留字串，draft 不等於 applied。
 **Operator requests（請求端 `execution/operator_requests.py`、worker 端 `execution/operator_request_worker.py`，ADR D4'；control plane 只能 import 請求端，`control-plane-exposure` 禁 worker 端）**：所有會改動執行狀態的人為操作——
 uncertainty 裁決（bind-to-venue／mark-not-accepted／manual-resolution，`uncertainty_resolution_requests`）、
-resume／kill（`trading_control_requests`）與幣別 enable／disable（`capital_policy_requests`）——走同一套 outbox 合約：寫入者（operator CLI；webapi 只剩 kill 與 disable）只以
+resume／kill（`trading_control_requests`）與幣別 enable／disable（`capital_policy_requests`）——走同一套 outbox 合約：寫入者（operator CLI；webapi 沒有裁決與換憑證）只以
 `insert_request` 寫該表的請求欄位（model 的 `REQUEST_COLUMNS`＝migration 的欄位級 INSERT grant）並回 202，
 不取帳戶鎖（單一 pending 由 partial unique index 保證：`INSERT … ON CONFLICT (<該 index>) DO NOTHING`，只有這種衝突回 409，其他違規照常拋出）；daemon 的 `OperatorRequestWorker` 子類
 （`UncertaintyResolutionWorker`、`TradingControlWorker`、`CapitalPolicyRequestWorker`，各自一個 task）一次處理最舊的一筆，在帳戶鎖內的 savepoint 以
@@ -804,10 +804,10 @@ resume／kill（`trading_control_requests`）與幣別 enable／disable（`capit
 failed＋根因）記回請求列，套用產生的效果列（trading state、policy revision、cancel-all audit、journal）帶 `operator_request_id` 指回請求；寫不進去的請求另以獨立交易標 failed，連這都失敗就由本 process 跳過，不擋佇列。
 需要在鎖外觀測的資料以 `NeedsPreparation` → `prepare` 取得後再 apply。清單列帶最新一筆請求，前端只在有 pending 時輪詢清單。webapi 對 ledger
 表零寫權限，授權與收回都在 migration（`1c435a35dcb4`、`5b1e7c9d2a40`、`7d2a9c4e6b13`、`5e820d6dc7da`）。
-resume、enable、裁決與換憑證只由 CLI 排入（ADR 2026-10-15 D4，migration `36e59526f8cf`）：裁決表的 INSERT 與憑證表的 INSERT／UPDATE 已自 `bfx_webapi` 收回；
-還保留 kill／disable 的兩張請求表各掛一個 `BEFORE INSERT OR UPDATE OF action` trigger（`trading_control_request_operator_only`、
-`capital_policy_request_operator_only`，函式 `guard_operator_only_request_action`），`resume`／`enable` 只允許 table owner（migration、owner 腳本）與
-`bfx_operator` 寫入，是允許清單：其他持有請求欄位 INSERT 的 role（`bfx_webapi`、日後新增的 role）一律拒絕。
+裁決與換憑證只由 CLI 排入（ADR 2026-10-15 D4，migration `36e59526f8cf`）；resume 與 enable 由 CLI 或 webapi 排入（ADR 2026-12-27，migration `b8e2c5a1f647`）：裁決表的 INSERT 與憑證表的 INSERT／UPDATE 已自 `bfx_webapi` 收回；
+`trading_control_requests` 與 `capital_policy_requests` 兩張請求表各掛一個 `BEFORE INSERT OR UPDATE OF action` trigger（`trading_control_request_operator_only`、
+`capital_policy_request_operator_only`，函式 `guard_operator_only_request_action`），`resume`／`enable` 只允許 table owner（migration、owner 腳本）、
+`bfx_operator` 與 `bfx_webapi` 寫入，是允許清單：其他持有請求欄位 INSERT 的 role 一律拒絕。
 請求的驗證與排入只有一份：`execution/operator_commands.py`，operator CLI（`apps/operator_cli.py`）與 webapi 的 kill／disable handler 都是它的 adapter。
 CLI 以 one-off compose service `bfx-operator`（`deploy/vm/ops/docker-compose.operator.yml`）執行，連線用專屬 role `bfx_operator`：
 migration `4ab02765a34b`（輪替另由 `1db83367918c` 加上）的精確 allowlist，只有四個 outbox 請求欄位的 INSERT 與驗證所需的讀取，沒有 UPDATE／DELETE（`test_operator_privilege_allowlist.py`）。
@@ -906,7 +906,7 @@ Tailscale admin console，**不在 repo**；以下照 runbook 與 ADR 的描述�
 
 | 主體 | 怎麼證明身分 | DB role 與權限 | bot `/admin` | venue 寫入 | 主機 |
 |---|---|---|---|---|---|
-| operator，經 tailnet 用 UI | Tailscale Serve 轉送 tailnet policy 給的 app capability（`deploy/vm/tailscale/serve.json`）；`require_operator` 比對 capability 的 `user_id`（`backend/src/bfx_funding_bot/core/auth.py:65-76`），再查該帳戶的 membership，非成員一律 404、viewer 不能寫（`modules/api/account_scope.py:48-77`） | 經 webapi 的 `bfx_webapi`（下一列） | 無 | 間接：只有 kill（`modules/api/trading_control.py:214`）與停用幣別（`:227`）寫進 outbox，由 bot 套用；另可改 config draft（`modules/api/config.py:98,116`），draft 不是生效的資金 policy | 無 |
+| operator，經 tailnet 用 UI | Tailscale Serve 轉送 tailnet policy 給的 app capability（`deploy/vm/tailscale/serve.json`）；`require_operator` 比對 capability 的 `user_id`（`backend/src/bfx_funding_bot/core/auth.py:65-76`），再查該帳戶的 membership，非成員一律 404、viewer 不能寫（`modules/api/account_scope.py:48-77`） | 經 webapi 的 `bfx_webapi`（下一列） | 無 | 間接：kill、resume、停用與啟用幣別（`modules/api/trading_control.py`）寫進 outbox，由 bot 套用；另可改 config draft（`modules/api/config.py:98,116`），draft 不是生效的資金 policy | 無 |
 | operator，CLI `sudo bfx-op` | Tailscale SSH（check mode）登入 `ubuntu`；`bfx-op` 取 `SSH_CONNECTION` 的 tailnet peer（`deploy/vm/ops/bfx_op.py:184-190`）、`tailscale whois` 得到 user ID（`:202-215`），CLI 再確認是該帳戶的 member（`apps/operator_cli.py:284`） | `bfx_operator`：四個 operator outbox（交易控制、幣別、UNKNOWN 裁決、換憑證）的 request 欄位 INSERT 與讀取，沒有 UPDATE／DELETE（migration `4ab02765a34b`、`1db83367918c`，`docs/runbooks/fresh-host-setup.md:25`） | `halt` 子命令在 bot 容器內以 `BFX_ADMIN_TOKEN` 呼叫 `/admin/halt`，不要求 tailnet 身分（`bfx_op.py:403-412`） | 間接：resume、kill、啟停幣別、UNKNOWN 裁決、換憑證都寫 outbox，由 bot 以 `operator_authorized` 重驗後套用（ADR 2026-10-15 D4） | `ubuntu` 有 NOPASSWD sudo（`docs/runbooks/operations.md` §10「Operator CLI」的信任邊界） |
 | bot（`bfx-bot`） | 容器身分；秘密檔 `/run/secrets/*` | `bfx_bot`：public schema 的 default DML，受治理的表由各 migration 收斂（`fresh-host-setup.md:23,57-64`） | 持有兩把 token：`BFX_ADMIN_TOKEN`（三個 route 都可）與 `BFX_ADMIN_READ_TOKEN`（只能讀），常數時間比對（`modules/admin/router.py:34-46,77,97,125`） | 唯一的 venue 寫入者；已簽章的寫入只有 funding offer 的 submit、cancel、cancel-all（`external/bitfinex/live_executor.py:66-69`，由 `tests/architecture/test_venue_write_endpoints.py:149` 鎖住）；開機與每 6 小時重查 key 權限（`modules/execution/credential_compliance.py:48`） | 無 |
 | webapi（`bfx-webapi`） | 容器身分 | `bfx_webapi`：migration 擁有的精確 allowlist，ledger 零寫入（`fresh-host-setup.md:24,80`） | 只有 `BFX_ADMIN_READ_TOKEN`（`modules/api/funding_status.py:120-123`）：`/admin/trading-status`、`/admin/dry-evaluate`；halt 只收 `BFX_ADMIN_TOKEN`（`modules/admin/router.py:125`）。env 或秘密檔出現 `BFX_ADMIN_TOKEN`、`BFX_VAULT_KEK` 就拒絕開機（`apps/webapi.py:44-53`） | 無（不持有 KEK） | 無 |
@@ -921,7 +921,7 @@ Tailscale admin console，**不在 repo**；以下照 runbook 與 ADR 的描述�
 - membership 的角色是 `owner`／`operator`／`viewer`（`modules/accounts/exchange_accounts.py:26`）；`owner` 與 `operator` 能寫，
   `viewer` 只能讀，寫入回 `account_write_required`（`modules/execution/operator_commands.py:129-131,188-191`）。帳戶不存在、
   已 retired 或不是成員，一律 404（`modules/api/account_scope.py:48-68`）。
-- 動作的分界：UI 只有讀取與降低風險的寫入（kill、停用幣別、config draft）；resume、啟用幣別、UNKNOWN 裁決、換憑證只走 CLI
+- 動作的分界：webapi 有讀取、kill、resume、啟停幣別與 config draft（ADR 2026-12-27）；UNKNOWN 裁決、換憑證只走 CLI
   （ADR 2026-10-15 D4），DB 層以收回 `bfx_webapi` 的權限擋住（同 ADR Amendment 2026-10-18 D4a'）。
 - 欄位：憑證回應的 `apiSecret` 固定是 `****`，只回 key、標籤與狀態（`modules/api/schemas.py:102-111`）；config draft 只收
   `StrategyConfigBody` 宣告的欄位；`bfx_webapi`、`bfx_operator` 對 outbox 只有 request 欄位的欄位級 INSERT（`fresh-host-setup.md:25,80`），

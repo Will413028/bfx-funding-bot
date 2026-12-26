@@ -64,6 +64,7 @@ from bfx_funding_bot.modules.execution.uncertainty_tables import UncertaintyReso
 from bfx_funding_bot.modules.ledger import (
     ExecutionEventView,
     ExecutionPage,
+    LoanView,
     OfferView,
     PolicyRefused,
     PositionView,
@@ -71,7 +72,10 @@ from bfx_funding_bot.modules.ledger import (
     UncertaintyView,
 )
 from bfx_funding_bot.modules.ledger.tables import CapitalPolicyHeadRow
-from bfx_funding_bot.modules.live_validation.tables import AttributionWeeklyRow
+from bfx_funding_bot.modules.live_validation.tables import (
+    AttributionWeeklyRow,
+    FundingInterestPaymentRow,
+)
 from bfx_funding_bot.modules.trading.capital import AppliedPolicy
 from bfx_funding_bot.modules.trading.policy import CapitalPolicy, OfferEnvelope
 
@@ -230,6 +234,12 @@ class _Reads:
                          3, 1000, 2000),
         )
 
+    async def list_loans(self, session: Any, scope: Any) -> tuple[LoanView, ...]:
+        return (
+            LoanView("credit:7", "fUST", Decimal("2314.03"), Decimal("0.00022"), 2, 1000),
+            LoanView("loan:7", "fUST", Decimal("10"), None, None, None),
+        )
+
     async def list_offers(self, session: Any, scope: Any, *, states: Any) -> tuple[OfferView, ...]:
         return (
             OfferView("o-2", None, "pending", "fUST", Decimal("100"), 1002, 2002),
@@ -267,6 +277,9 @@ class _Empty:
     """Every read model with nothing to report."""
 
     async def list_positions(self, session: Any, scope: Any) -> tuple[PositionView, ...]:
+        return ()
+
+    async def list_loans(self, session: Any, scope: Any) -> tuple[LoanView, ...]:
         return ()
 
     async def list_offers(self, session: Any, scope: Any, *, states: Any) -> tuple[OfferView, ...]:
@@ -319,6 +332,10 @@ async def _seed(engine: AsyncEngine) -> async_sessionmaker[Any]:
                 capital_days=Decimal("1000"), realized_apr_net_pct=realized,
                 baseline_close_apr_net_pct=Decimal("6.205"), baseline_frr_apr_net_pct=None,
                 baseline_frr_util_apr_net_pct=Decimal("4.34"), computed_at=UPDATED))
+        # In 2100, so the route's window (from now back) always holds it.
+        session.add(FundingInterestPaymentRow(
+            exchange_account_id=ACCOUNT, ledger_id=7, currency="UST", mts=4_102_444_800_000,
+            amount=Decimal("0.510"), balance=Decimal("2314.54"), description="payment"))
         session.add(DeploymentRow(
             attempt_id=UUID(int=9), started_at=CREATED, finished_at=UPDATED,
             source_revision="a" * 40, backend_digest="sha256:" + "b" * 64,
@@ -449,12 +466,17 @@ CALLS: list[tuple[str, str, str, dict[str, Any] | None]] = [
     ("config_draft_put", "PUT", f"{BASE}/config-draft", PUT_BODY),
     ("funding_status", "GET", f"{BASE}/funding-status", None),
     ("positions", "GET", f"{BASE}/positions", None),
+    ("loans", "GET", f"{BASE}/loans", None),
+    ("interest", "GET", f"{BASE}/interest", None),
     ("offers", "GET", f"{BASE}/offers", None),
     ("executions", "GET", f"{BASE}/executions", None),
     ("trading_control", "GET", f"{BASE}/trading-control", None),
     ("kill", "POST", f"{BASE}/trading-control/kill", {"reason": "venue incident"}),
     ("currency_disable", "POST", f"{BASE}/trading-control/currencies/fUST/disable",
      {"reason": "pause fUST"}),
+    ("resume", "POST", f"{BASE}/trading-control/resume", {"reason": "venue is back"}),
+    ("currency_enable", "POST", f"{BASE}/trading-control/currencies/fUST/enable",
+     {"reason": "lend fUST again"}),
     ("currency_request", "GET", f"{BASE}/trading-control/currency-requests/{CURRENCY_REQUEST}",
      None),
     ("trading_request", "GET", f"{BASE}/trading-control/requests/{KILL_REQUEST}", None),
@@ -471,6 +493,8 @@ EMPTY_CALLS: list[tuple[str, str, str, dict[str, Any] | None]] = [
     ("credentials_empty", "GET", f"{BASE}/credentials", None),
     ("attribution_weekly_empty", "GET", f"{BASE}/attribution/weekly", None),
     ("positions_empty", "GET", f"{BASE}/positions", None),
+    ("loans_empty", "GET", f"{BASE}/loans", None),
+    ("interest_empty", "GET", f"{BASE}/interest", None),
     ("offers_empty", "GET", f"{BASE}/offers", None),
     ("executions_empty", "GET", f"{BASE}/executions", None),
     ("trading_control_empty", "GET", f"{BASE}/trading-control", None),

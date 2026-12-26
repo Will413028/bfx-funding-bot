@@ -1,11 +1,8 @@
-"""Web API for trading control: it queues a kill or a currency disable and changes nothing else.
+"""Web API for trading control: it queues a kill, a resume, or a currency disable or enable,
+and changes nothing else.
 
-Resume and enabling a currency go through the operator CLI only since 9c-2b (ADR 2026-10-15
-D4): their routes are gone, and requests the CLI queued (here: inserted by the owner) are
-still shown. On the migrated PostgreSQL schema (its CHECKs and triggers are the authority).
-
-Mutation: let ``POST /{action}`` accept resume again:
-``test_resume_and_enable_are_not_routes`` fails."""
+Requests the operator CLI queued (here: inserted by the owner) are shown too. On the migrated
+PostgreSQL schema (its CHECKs and triggers are the authority)."""
 from __future__ import annotations
 
 from uuid import uuid4
@@ -81,31 +78,35 @@ async def test_kill_only_queues_a_request_with_the_operator_identity(migrated_db
 
 
 @pytest.mark.asyncio
-async def test_resume_and_enable_are_not_routes(migrated_db, monkeypatch):
-    """Resume and enable go through the operator CLI only: no route, nothing queued. A
-    pending request the CLI queued is still shown."""
+async def test_resume_and_enable_only_queue_requests(migrated_db, monkeypatch):
     from bfx_funding_bot.modules.execution.capital_tables import CapitalPolicyRequestRow
     app, factory, account = await _app(migrated_db, monkeypatch)
     await _seed_policies(factory, account)
     base = f"/api/v1/exchange-accounts/{account}/trading-control"
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
-        for path in ("resume", "currencies/fUST/enable", "currencies/fUSD/enable"):
+        for path, action in (("resume", "resume"), ("currencies/fUSD/enable", "enable")):
             response = await client.post(f"{base}/{path}", json={"reason": "x"}, headers=AUTH)
-            assert response.status_code in (404, 405), (path, response.status_code)
-        async with factory() as session:
-            assert (await session.scalars(select(TradingControlRequestRow))).all() == []
-            assert (await session.scalars(select(CapitalPolicyRequestRow))).all() == []
-        await _queue_as_the_cli(factory, account, TradingControlRequestRow, "resume")
-        await _queue_as_the_cli(factory, account, CapitalPolicyRequestRow, "enable", symbol="fUSD")
+            assert response.status_code == 202, path
+            assert response.json()["data"]["action"] == action
+            again = await client.post(f"{base}/{path}", json={"reason": "x"}, headers=AUTH)
+            assert again.status_code == 409 and again.json()["detail"] == "request_pending"
         overview = (await client.get(base, headers=AUTH)).json()["data"]
     assert [(r["action"], r["state"]) for r in overview["requests"]] == [("resume", "requested")]
     fusd = next(c for c in overview["currencies"] if c["symbol"] == "fUSD")
     assert [(r["action"], r["state"]) for r in fusd["requests"]] == [("enable", "requested")]
+    assert fusd["enabled"] is False  # the daemon applies it, not the web API
+    async with factory() as session:
+        rows = [*(await session.scalars(select(TradingControlRequestRow))).all(),
+                *(await session.scalars(select(CapitalPolicyRequestRow))).all()]
+        assert [(r.action, r.requested_by) for r in rows] == [("resume", "operator"), ("enable", "operator")]
+        assert (await session.scalars(select(TradingStateRow))).all() == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("action", "body", "status"), [
     ("kill", {"reason": ""}, 422),
+    ("resume", {"reason": " "}, 422),
+    ("resume", {}, 422),
     ("kill", {"reason": " \t "}, 422),                             # blank, not request_pending
     ("kill", {"reason": "x", "state": "applied"}, 422),
     ("kill", {"reason": "x", "backend_digest": DIGEST}, 422),     # no build is named any more
@@ -360,7 +361,8 @@ async def test_reads_list_newest_first_and_name_no_effect(migrated_db, monkeypat
 # (shared with the CLI) must keep: each detail code, and the order the checks run in.
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["kill", "currencies/fUST/disable"])
+@pytest.mark.parametrize("path", ["kill", "resume", "currencies/fUST/disable",
+                                  "currencies/fUST/enable"])
 async def test_a_viewer_is_refused_as_account_write_required(migrated_db, monkeypatch, path):
     app, factory, account = await _app(migrated_db, monkeypatch, role="viewer")
     await _seed_policies(factory, account)

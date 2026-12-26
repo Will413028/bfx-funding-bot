@@ -389,24 +389,20 @@ def test_web_api_can_only_queue_a_request(migrated):
             conn.exec_driver_sql(sql)
 
 
-def test_a_cli_resume_and_a_web_api_kill_each_have_their_own_lane(migrated):
-    """A waiting resume (queued by the operator CLI; the owner here) never makes the web API's
-    kill wait; the web API may not queue a resume; retired actions are refused."""
+def test_a_resume_and_a_kill_each_have_their_own_lane(migrated):
+    """A waiting resume never makes a kill wait; retired actions are refused."""
     _, engine, _ = migrated
     with engine.begin() as conn:
-        _insert_request(conn, "00000000-0000-0000-0000-0000000000e1", action="resume")
-    with engine.begin() as conn:
         conn.exec_driver_sql("SET LOCAL ROLE bfx_webapi")
+        _insert_request(conn, "00000000-0000-0000-0000-0000000000e1", action="resume")
         _insert_request(conn, "00000000-0000-0000-0000-0000000000e2", action="kill")
     for role, action, account, message in (
             ("bfx_webapi", "kill", _A, "uq_trading_control_requests_pending_kill"),
-            ("bfx_webapi", "resume", _B, "resume may be requested only through the operator CLI"),
-            (None, "resume", _A, "uq_trading_control_requests_pending"),
+            ("bfx_webapi", "resume", _A, "uq_trading_control_requests_pending"),
             ("bfx_webapi", "approve", _B, "ck_trading_control_requests_action"),
             ("bfx_webapi", "pause", _B, "ck_trading_control_requests_action")):
         with engine.begin() as conn, pytest.raises(Exception, match=message):
-            if role is not None:
-                conn.exec_driver_sql(f"SET LOCAL ROLE {role}")
+            conn.exec_driver_sql(f"SET LOCAL ROLE {role}")
             _insert_request(conn, "00000000-0000-0000-0000-0000000000e3", account, action)
 
 

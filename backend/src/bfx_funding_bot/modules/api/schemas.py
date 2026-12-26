@@ -201,6 +201,27 @@ class WeeklyAttributionResponse(ResponseModel):
     )
 
 
+class LoanResponse(ResponseModel):
+    """One loan in force. ``rate`` is per day; it ends ``periodDays`` after ``openedAtMs`` at
+    the latest, because a borrower may return it early."""
+
+    loan_key: str = Field(serialization_alias="loanKey")
+    symbol: str
+    amount: str
+    rate: str | None
+    period_days: int | None = Field(serialization_alias="periodDays")
+    opened_at_ms: int | None = Field(serialization_alias="openedAtMs")
+
+
+class InterestPaymentResponse(ResponseModel):
+    """One interest payment into the funding wallet, net of the venue's fee."""
+
+    payment_id: str = Field(serialization_alias="paymentId")
+    currency: str
+    paid_at_ms: int = Field(serialization_alias="paidAtMs")
+    amount: str
+
+
 class PositionResponse(ResponseModel):
     """One symbol's capital as disjoint components, in the symbol's own units.
 

@@ -54,10 +54,10 @@ app 本身沒有登入、密碼、MFA 或 session（見[不存在性證據](#不
   - webapi 只聽同一個 network namespace 的 loopback（`compose:109,143`），這個形狀由 `compose_policy.py`（`WEBAPI_NETWORK_MODE` 與 webapi 的 command）在 CI 檢查。Serve 會覆寫 client 自己送的 `Tailscale-*` header（ADR-1015 Amendment (2026-10-20)，`:123`）。
   - `require_operator`（`auth.py:66-81`）要求 `Tailscale-App-Capabilities` 帶 operator capability，且其 `user_id` 等於設定的 `BFX_OPERATOR_TAILNET_USER_ID`（`hmac.compare_digest`，`:74-75`），否則回 401 並記 `access_denied`。之後由 membership 決定能碰哪個帳戶、能不能寫（`modules/api/account_scope.py:48-76`）。
   - 誰拿得到 capability 由 tailnet policy 的 grant 決定（`fresh-host-setup.md:215-219`；實際內容在 Tailscale admin console）。
-  - UI 只能讀取、kill、停用幣別與改 config draft。
+  - webapi 能讀取、kill、resume、啟停幣別（ADR 2026-12-27）與改 config draft。
 - **(b) CLI**：Tailscale SSH 進主機（check mode，12 小時內同一台裝置不再回 IdP 驗證；`operations.md:708-710`），再 `sudo bfx-op <子命令>`。
   - `SSH_CONNECTION` 的 peer 必須是 tailnet 位址，身分由 `tailscale whois` 取得（`bfx_op.py:182-216`）；CLI 確認這個 ID 是該帳戶的 member（`apps/operator_cli.py:277-284`），寫入另要 owner／operator，bot 套用前再以 `operator_authorized` 重驗。
-  - 高風險操作（resume、啟用幣別、UNKNOWN 裁決、換憑證）只有這條路（ADR-1015「高風險操作只走 CLI」），DB trigger 擋住 webapi 寫入（`ARCHITECTURE.md:804-807`）。
+  - UNKNOWN 裁決與換憑證只有這條路（ADR-1015「高風險操作只走 CLI」），`bfx_webapi` 沒有這兩張表的寫入權（`ARCHITECTURE.md` 的 Operator requests 段）。
 - **(c) 緊急停機**：`sudo bfx-op halt` 不要求 tailnet 身分。它在 bot 容器內以 `BFX_ADMIN_TOKEN` 呼叫 `/admin/halt`，只能降低曝險。
 - **(d) break-glass**：OCI Console Connection，不經 tailnet（OCI 帳號的密碼＋MFA，`ARCHITECTURE.md` §10h）。Console 下 `bfx-op` 除了 `halt` 一律回 `not_tailnet_peer`（`operations.md:788`）；取得的是主機 root，信任邊界寫在 `bfx_op.py:44-50` 與 `operations.md:716-718`。
 - 公網 sshd 已停用（`ssh.socket`、`ssh.service` masked），UFW 與 OCI security list 都不開 22（`operations.md:767-768`；`ARCHITECTURE.md` §10a）。
