@@ -34,17 +34,15 @@ bot、webapi 與 owner 腳本開機時各讀一次：表或列缺失、值不是
 
 ```bash
 sudo bfx-op enable fUST --reason "為什麼啟用"     # CLI 或 webapi（ADR 2026-12-27）
-sudo bfx-op disable fUST --reason "為什麼停用"    # CLI、webapi 或本 repo 的 UI
+sudo bfx-op disable fUST --reason "為什麼停用"    # CLI 或 webapi
 sudo bfx-op status                                # 每個幣別的啟用、包絡與最近的請求
 ```
 
 CLI 的入口、身分與 exit code 見 §10。兩條路都只把請求排入 `capital_policy_requests`，由 bot 的
 `CapitalPolicyRequestWorker` 在 account lock 下重新驗證 operator 後，走與 script 相同的 amendment
 路徑寫一個新 revision（revision 的 `operator_request_id` 指回該請求；誰、為什麼是請求自己的欄位，
-不複製進 revision 的 `source`）。CLI 預設等到結果才結束；UI 的 Overview「交易狀態」面板「幣別」
-區塊列出同樣的狀態與結果（CLI 排入的請求也在內）。UI 沒有啟用按鈕，停用中的幣別只顯示 CLI 指令；
-webapi 也沒有啟用的端點，資料庫的 trigger 拒絕 table owner 與 `bfx_operator` 以外的 role 排入
-`enable`（migration `36e59526f8cf`）。
+不複製進 revision 的 `source`）。CLI 預設等到結果才結束。資料庫的 trigger 只讓 table owner、
+`bfx_operator` 與 `bfx_webapi` 排入 `enable`（migration `b8e2c5a1f647`）。
 
 - 停用：不掛新單，下一個 reconcile tick 撤掉該幣別的受管 offer；手動掛的單與已成交借款不動。
   不是停機，不寫 `trading_state`，恢復也不需要 resume。停用除了 operator 驗證之外不受任何條件
@@ -101,7 +99,9 @@ python -m scripts.amend_capital_policy --exchange-account-id UUID \
 
 ## 3. 帳戶停止與恢復
 
-### 主要：CLI（`sudo bfx-op`）或 webapi；本 repo 的 UI 只有 kill
+### 主要：CLI（`sudo bfx-op`）或 webapi
+
+本 repo 沒有網頁（2026-12-27 移除）。下文的「UI」是 operator 自己的內部網站，它呼叫 webapi。
 
 ```bash
 sudo bfx-op resume --reason "為什麼恢復"   # CLI 或 webapi（ADR 2026-12-27）
@@ -116,10 +116,10 @@ webapi 停著時 CLI 照樣能用（它是 one-off container，直接連 Postgre
 | 命令 | 效果 |
 |---|---|
 | `resume` | `HALTED` → `ACTIVE`（不論是誰停的）。不帶任何限額期：每筆單本來就在包絡內。已經 `ACTIVE` 時被拒（`already_active`） |
-| `kill`（UI：Kill switch…，輸入 `KILL`） | `HALTED/operator` ＋ 每個幣別的 venue cancel-all，**連你在 Bitfinex 網頁手動掛的單也會撤**；已成交借款不受影響。等待中的其他請求標成 `superseded_by_kill`。kill 有自己的佇列、優先處理。已經 HALTED 時再送一次 ＝ 重試 cancel-all |
+| `kill` | `HALTED/operator` ＋ 每個幣別的 venue cancel-all，**連你在 Bitfinex 網頁手動掛的單也會撤**；已成交借款不受影響。等待中的其他請求標成 `superseded_by_kill`。kill 有自己的佇列、優先處理。已經 HALTED 時再送一次 ＝ 重試 cancel-all |
 
-`status` 與 UI 面板的「本次停機的 venue 撤單」顯示 `funding_cancel_all_audit` 的結果（kill 請求觸發的列帶該請求的 `operator_request_id`，`/admin/halt` 與自動保護為 NULL）；不完整時重試 kill 或到
-Bitfinex 手動撤單。**恢復走 CLI 或 webapi 的 `trading-control/resume`**（ADR 2026-12-27）：本 repo 的 UI 沒有恢復按鈕，HALTED 時只顯示 CLI 指令；
+`status` 顯示 `funding_cancel_all_audit` 的結果（kill 請求觸發的列帶該請求的 `operator_request_id`，`/admin/halt` 與自動保護為 NULL）；不完整時重試 kill 或到
+Bitfinex 手動撤單。**恢復走 CLI 或 webapi 的 `trading-control/resume`**（ADR 2026-12-27）；
 資料庫的 trigger 拒絕 table owner、`bfx_operator` 與 `bfx_webapi` 以外的 role 排入 `resume`
 （migration `b8e2c5a1f647`）；static token 不能恢復。
 
@@ -194,7 +194,7 @@ container（見 §7）：停下的 bot 不會掛新單，但也不會撤單。
 涵蓋送單時間卻沒有，就判定未送出。以下情況會維持隔離、等你處理：history 不完整、兩個以上候選、
 候選已被其他紀錄認領、或指紋相同但其他條件不符。
 
-裁決只走 CLI（ADR 2026-10-15 D4）：UI 只顯示證據、候選與請求結果，下一步顯示 CLI 指令；webapi 沒有裁決端點，
+裁決只走 CLI（ADR 2026-10-15 D4）：webapi 只給讀取，沒有裁決端點，
 對 `uncertainty_resolution_requests` 也沒有 INSERT 權限（migration `36e59526f8cf`）。請求排入 `uncertainty_resolution_requests`，
 由 bot 套用；需要新鮮的 reconcile fence，過期會被拒 `stale_reconcile_fence`：
 
@@ -288,35 +288,27 @@ log 裡沒有 token、帶 token 的 header 或 request body；request 帶來的�
 
 ### Error tracking（Sentry）
 
-bot、webapi 與營運 UI（瀏覽器）的未處理例外與 ERROR log 送到 Sentry SaaS（org `will-me`；project `bfx-backend` 收 bot 與
-webapi，以 `service` tag 區分；`bfx-frontend` 收瀏覽器）。Sentry 依 fingerprint 分組，
+bot 與 webapi 的未處理例外與 ERROR log 送到 Sentry SaaS（org `will-me`；project `bfx-backend` 收 bot 與
+webapi，以 `service` tag 區分）。Sentry 依 fingerprint 分組，
 只在**新 issue、回歸（resolved 後再出現）、或同一 issue 一小時超過 100 次**時寄 email；它不是 page 類告警，
 交易與營運異常仍由上面的 Telegram 與 Grafana 通報。
 
 | 服務 | 設定 | 關閉方式 |
 |---|---|---|
 | bot、webapi | `/opt/bfx/runtime/bot.env`、`webapi.env` 的 `SENTRY_DSN`（同一個 `bfx-backend` DSN） | 清空 `SENTRY_DSN` 後 `sudo bfx-deploy --recreate`（§7） |
-| 營運 UI（瀏覽器） | build 時的 repository variable `NEXT_PUBLIC_SENTRY_DSN`（`release.yml` 缺值就失敗，build 進 backend image）；webapi 的 `BFX_FE_SENTRY_DSN`（`/fe-events` 唯一允許的轉送目標，必須是同一個 DSN） | 改 variable 後重發 release |
 
-- 送出的內容（`modules/observability/error_tracking.py`、`frontend/src/lib/sentry.ts`）：
+- 送出的內容（`modules/observability/error_tracking.py`）：
   - 每個字串都會去掉 `alerts.secret_values` 列出的值（含 DB 密碼與 DSN key），以及 email 與 IP。
   - `user`、cookie、`Authorization` 等 header 整個丟掉。
   - 不送 local variables，也不送 request body。
   - 遮罩失敗時整筆不送。
 - 送出由 SDK 的背景 thread 處理，queue 有上限，不在交易路徑上等待網路；結束時最多 flush 2 秒。
   outgoing request 不加 trace header。
-- 瀏覽器的事件先送到本站的 `/fe-events`（`frontend/src/lib/sentry-tunnel.ts`），再由 webapi 轉給 `BFX_FE_SENTRY_DSN`；
-  它和私有 API 一樣要 operator capability，另有自己的限流（每個 operator 每分鐘 60 則，超過回 429，Sentry SDK 會依 `Retry-After` 退避），不佔 API 寫入額度
-  的 project（`backend/.../modules/api/ingress.py`；只接受同源、DSN 相符的 envelope）；
-  廣告與隱私擴充套件會擋直接送往 `*.sentry.io` 的請求（console 顯示 `ERR_BLOCKED_BY_CONTENT_BLOCKER`）。
 - <a id="error-tracking-test"></a>測試：在執行中的 container 裡各送一筆測試例外：
   `sudo docker exec bfx-bot /app/.venv/bin/python -m scripts.send_test_error --service bot`
   （webapi 用 `bfx-webapi`、`--service webapi`）。exit 0 並印出 event id 後，到 Sentry 確認 issue
   `ErrorTrackingTestError` 出現，而且訊息裡的 email 與 IP 顯示為 `[redacted]`；確認後把 issue resolve。
   `SENTRY_DSN` 未設時 exit 1。
-  營運 UI：從 tailnet 打開 UI 後在瀏覽器 devtools console 執行
-  `setTimeout(() => { throw new Error("frontend error test error-test@example.com") })`，
-  在 `bfx-frontend` 確認 issue 出現且 email 為 `[redacted]`。
 - operator 要判斷的：新 issue 是程式錯誤還是外部服務（venue、DB）的暫時失敗。前者開 issue 修；後者若
   已有對應的 Telegram 告警或自動恢復，就把它在 Sentry 設為 ignore（直到再次回歸）。
 
@@ -345,7 +337,7 @@ bot 發出的每個事件都登錄在 `observability/alerts.py` 的 `ALERT_EVENT
 
 - 代表：operator 的 kill（CLI／UI kill、`/admin/halt`，或 `kill_cancel_all_caught_up` 補跑）寫完 `HALTED/operator` 並對每個幣別跑完 venue cancel-all。`complete=false` 時 `not_acknowledged` 列出沒被確認的幣別與 phase，`scope_error` 表示幣別清單讀不完整。自動保護不會走到這裡。
 - 系統會做：HALTED 維持；結果寫入 `funding_cancel_all_audit`。不完整的 cancel-all 不會自己重試（只有 process 中斷造成的未完成會由 `kill_cancel_all_caught_up` 補跑）。
-- operator 判斷：不完整時看 `sudo bfx-op status`（或 UI）的「本次停機的 venue 撤單」，照 §3 重試 kill；同一 state_id 同樣結果 10 分鐘內不會再告警，以 `status` 為準。phase 為 `skipped`（`no_live_venue`、`writer_lock_not_held`）時先處理 bot 本身。不是你發的 kill：確認 `actor`。
+- operator 判斷：不完整時看 `sudo bfx-op status` 的「本次停機的 venue 撤單」，照 §3 重試 kill；同一 state_id 同樣結果 10 分鐘內不會再告警，以 `status` 為準。phase 為 `skipped`（`no_live_venue`、`writer_lock_not_held`）時先處理 bot 本身。不是你發的 kill：確認 `actor`。
 
 <a id="alert-boot_refused"></a>
 #### `boot_refused`（critical）

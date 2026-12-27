@@ -150,7 +150,7 @@ sudo bfx-deploy --recreate               # 4. bot／webapi 才需要；precheck 
 2. `sudo bfx-deploy --recreate`。停機約一分鐘，就是 recreate 本身。
 3. 驗證：
    - admin token：照 [deploy 9h 切換第 4 步](deploy.md#9h-切換一次性依序在-merge-9h-的-pr-之前做第-13-步)，用唯讀端點確認 bot 收這個檔的 token（印 200），不要真的 halt；
-   - read token：UI 的 funding 面板有資料（webapi 拿得到 bot 的狀態）。
+   - read token：UI 或 `GET /api/v1/exchange-accounts/{id}/funding-status` 有資料（webapi 拿得到 bot 的狀態）。
 
 ## Telegram bot token
 
@@ -298,13 +298,12 @@ ADR 2026-08-31 Amendment D5'：不做 re-wrap migration。換 KEK 的做法是�
 
 不是秘密，留在 `bot.env`／`webapi.env`：
 - DSN 的 key 本來就隨每個 event 的 envelope header 送出；
-- 前端版本以 `NEXT_PUBLIC_SENTRY_DSN` 打包在 static export 裡；
 - 外洩最多讓人灌垃圾事件，緩解方式是 Sentry 專案的 Allowed Domains 與 rate limit。
 
 log 與 Telegram 仍然會遮蔽它。真的要換：
 1. 在 Sentry 專案停用舊的 client key、建立新的；
-2. 改兩個 env 檔與 repository variable `NEXT_PUBLIC_SENTRY_DSN`（`BFX_FE_SENTRY_DSN` 要同值）；
-3. `--recreate`，並重發 release。
+2. 改兩個 env 檔；
+3. `--recreate`。
 
 ## 其他
 

@@ -5,6 +5,7 @@
 - **條文來源**：OWASP ASVS release `v5.0.0_release` 的 `OWASP_Application_Security_Verification_Standard_5.0.0_en.csv`（`gh release download v5.0.0_release -R OWASP/ASVS`），取 L1 與 L2 共 253 條（全文 345 條，其餘 92 條是 L3，不在本文件範圍）。
 - **範圍**：目前的整個系統：前端（Next.js static export）、webapi、bot，以及 `deploy/` 下的部署設定。營運介面只有一個 operator。
 - **快照**：commit `9ddd941f`（`main`），2026-10-24。文中的行號都指這個 commit。
+- **快照之後的改動**：2026-12-27 移除了前端與 `/fe-events`（[ADR](../adr/2026-12-27-no-web-ui-in-this-repository.md)）。依據寫到 `frontend/`、static export、UI 的 CSP 或 `/fe-events` 的條文，對象已不存在；現在每個回應都帶 API 的 sandbox CSP。同日起 webapi 可以恢復與啟用（ADR 2026-12-27），「UI 沒有閒置時限」的重新評估觸發因此成立，風險與補償寫在該 ADR。
 - **方法**：每一條都對照當時的程式碼、設定與文件判定，附上可以回查的依據（路徑與行號、測試、指令或 PR）。函式庫的預設行為以 lockfile 鎖定版本的原始碼為依據。
 - **判定的意思**：
   - **符合**：附上依據（`path:line`、`file::test`、指令或文件章節）。

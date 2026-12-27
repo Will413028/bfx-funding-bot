@@ -18,7 +18,6 @@ ALLOWED_HOST = "bfx-ops.example.ts.net"
 INGRESS_ENV = {
     "BFX_OPERATOR_TAILNET_USER_ID": OPERATOR_TAILNET_USER_ID,
     "BFX_WEBAPI_ALLOWED_HOSTS": f"{ALLOWED_HOST},testserver",
-    "BFX_FE_SENTRY_DSN": "https://publickey@o1.ingest.sentry.io/42",
 }
 
 

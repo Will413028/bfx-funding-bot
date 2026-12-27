@@ -1,10 +1,8 @@
 """Fuzz what the webapi's write endpoints parse: an arbitrary JSON body is either a valid
-model or a pydantic ValidationError (FastAPI's 422), and an arbitrary /fe-events body is
-either forwarded or refused, never an unhandled exception (a 500)."""
+model or a pydantic ValidationError (FastAPI's 422), never an unhandled exception (a 500)."""
 from __future__ import annotations
 
 import contextlib
-import json
 from typing import Any
 
 import pytest
@@ -12,7 +10,6 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import BaseModel, ValidationError
 
-from bfx_funding_bot.modules.api.ingress import sentry_envelope_target
 from bfx_funding_bot.modules.api.schemas import StrategyConfigBody
 from bfx_funding_bot.modules.api.trading_control import ControlBody
 
@@ -47,16 +44,3 @@ def test_write_bodies_raise_only_validation_errors(name: str, data: st.DataObjec
     body = data.draw(bodies)
     with contextlib.suppress(ValidationError):
         model.model_validate(body)
-
-
-_DSN = "https://publickey@o1.ingest.us.sentry.io/42"
-
-
-@given(header=_JSON, rest=st.binary(max_size=64))
-def test_fe_events_envelope_header_never_raises(header: Any, rest: bytes) -> None:
-    sentry_envelope_target(json.dumps(header).encode() + b"\n" + rest, _DSN)
-
-
-@given(envelope=st.binary(max_size=200), dsn=st.one_of(st.just(_DSN), st.text(max_size=60)))
-def test_fe_events_raw_bytes_never_raise(envelope: bytes, dsn: str) -> None:
-    sentry_envelope_target(envelope, dsn)

@@ -1,7 +1,8 @@
 ---
 title: Frontend SaaS architecture — rebuild backend, self-hosted Better Auth, operator-console v1
 date: 2026-06-06
-status: active
+status: superseded
+superseded-by: 2026-12-27-no-web-ui-in-this-repository
 tags: [bfx-funding-bot, decision, saas, architecture, auth, frontend]
 related-commits:
   - b8c666d

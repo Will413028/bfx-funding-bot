@@ -1,18 +1,4 @@
-# Lefthook: frontend/ (nextjs+biome)
-# 套到：bfx-funding-bot
-# 註：Go 後端已於 2026-05-29 移除；現行 backend/ 是 Python 重寫版（2026-09-23 由 backend_py/ 改名）。
 # backend 的 lint/test 由 CI（backend_* jobs）把關，未掛 pre-commit hook。
-pre-commit:
-  parallel: true
-  commands:
-    frontend-check:
-      root: "frontend/"
-      glob: "*.{js,ts,jsx,tsx,json,css}"
-      # lefthook passes only staged files matching the glob, relative to root.
-      # No biome --staged: inside a linked worktree git exports GIT_DIR to hooks
-      # and biome then resolves repo-relative paths against frontend/.
-      run: npx @biomejs/biome check --write --no-errors-on-unmatched {staged_files}
-
 commit-msg:
   commands:
     conventional-commit:
