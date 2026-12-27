@@ -3,6 +3,7 @@ offer → cell resolution, the ledger reconciliation, and the replace semantics.
 
 Credit 466642176 / trade 432914136 / offer 5123273052 are the live account's
 (2026-09-25: 150.76884612 fUST at 0.00019999, repaid after 842 s)."""
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -234,22 +235,25 @@ def _wcr(cell: str, wk: int = _MON) -> WeeklyCellRow:
 
 async def test_persist_rows_upserts_idempotently(sf):
     rows = [_wcr("fUST_p2"), _wcr("unattributed")]
-    n1 = await persist_rows(sf, rows, account_id=_LEGACY)
-    n2 = await persist_rows(sf, rows, account_id=_LEGACY)
+    n1 = await persist_rows(sf, rows, account_id=_LEGACY, as_of_ms=NOW)
+    n2 = await persist_rows(sf, rows, account_id=_LEGACY, as_of_ms=NOW)
     assert n1 == n2 == 2
     async with sf() as s:
         db_rows = (await s.execute(select(AttributionWeeklyRow))).scalars().all()
     assert len(db_rows) == 2  # 重跑不重複
+    # The data cutoff, not the time of writing. SQLite drops the zone.
+    assert {r.computed_at.replace(tzinfo=UTC) for r in db_rows} == {
+        datetime.fromtimestamp(NOW / 1000, UTC)}
 
 
 async def test_persist_rows_replaces_stale_rows(sf):
     # full-recompute replace：某 credit 重歸 unattributed 後，舊 cell 的 row 不可殘留。
     await persist_rows(
         sf, [_wcr("fUST_p2"), _wcr("unattributed")],
-        account_id=_LEGACY,
+        account_id=_LEGACY, as_of_ms=NOW,
     )
     n = await persist_rows(
-        sf, [_wcr("fUST_p2")], account_id=_LEGACY,
+        sf, [_wcr("fUST_p2")], account_id=_LEGACY, as_of_ms=NOW,
     )
     assert n == 1
     async with sf() as s:
@@ -269,7 +273,7 @@ async def test_persist_rows_replace_is_account_scoped(sf):
         ))
         await s.commit()
     await persist_rows(
-        sf, [_wcr("fUST_p2")], account_id=_LEGACY,
+        sf, [_wcr("fUST_p2")], account_id=_LEGACY, as_of_ms=NOW,
     )
     async with sf() as s:
         others = (await s.execute(
