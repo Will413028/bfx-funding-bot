@@ -10,7 +10,7 @@ Tailscale Serve 進入，Better Auth、登入頁、TOTP 與這兩個 one-shot �
   `github.com/Will413028/bfx-funding-bot/cap/operator`，其 `user_id` 是 operator 的 tailnet user ID；
   webapi 只接受這個值等於 `BFX_OPERATOR_TAILNET_USER_ID` 的請求（`backend/ARCHITECTURE.md`「Web API identity」）。
 - 帳戶權限仍是 `exchange_account_memberships`，鍵就是這個 tailnet user ID（W3 寫入）。
-- 建置步驟：[fresh host setup §2](fresh-host-setup.md#2-tailnet-入口營運-ui)；高風險操作只走 CLI
+- 建置步驟：[fresh host setup §2](fresh-host-setup.md#2-tailnet-入口)；高風險操作只走 CLI
   （[operations §10](operations.md#10-operator-clibfx-op)）。
 
 Better Auth 的 `auth` schema、帳號與 `bfx_webauth` role 已由 9d-7 的 migration `f836fdee9bf3` 刪除。

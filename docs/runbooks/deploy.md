@@ -492,6 +492,8 @@ sudo systemctl start bfx-deploy.timer
 
 ## 5. 失敗與回滾
 
+退回 2026-12-27 移除網頁之前的 release 時，`webapi.env` 要有 `BFX_FE_SENTRY_DSN`，否則舊版 webapi 拒絕開機、回滾也會失敗。
+
 | ledger outcome | 意思 | 要做什麼 |
 |---|---|---|
 | `deployed` | 成功 | 無 |
