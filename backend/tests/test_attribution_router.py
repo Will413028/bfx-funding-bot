@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -37,6 +38,7 @@ def _row(
         baseline_close_apr_net_pct=Decimal("6.205"),
         baseline_frr_apr_net_pct=None,
         baseline_frr_util_apr_net_pct=Decimal("4.34"),
+        computed_at=datetime.fromtimestamp((week + 604_800_000) / 1000, UTC),
     )
 
 
@@ -100,6 +102,7 @@ def test_weekly_returns_rows_camel_case(app_client):
     assert row["realizedAprNetPct"] == "6.205"
     assert row["baselineFrrAprNetPct"] is None
     assert row["baselineFrrUtilAprNetPct"] == "4.34"
+    assert row["computedAtMs"] == 1_782_691_200_000 + 604_800_000
     assert row["grossInterestUsdt"] == "0.2"
     assert row["netInterestUsdt"] == "0.17"
     # regression guard: _dec_str must not emit scientific notation ("1E+3")

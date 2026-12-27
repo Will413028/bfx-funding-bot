@@ -13,6 +13,7 @@ import asyncio
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 from bfx_funding_bot.core.db import make_engine, make_session_factory
@@ -35,9 +36,10 @@ async def _amain(args: argparse.Namespace) -> int:
     if not raw_account_id:
         raise RuntimeError("BFX_EXCHANGE_ACCOUNT_ID is required")
     account_id = account_id_canonical(raw_account_id)
+    now_ms = int(time.time() * 1000)
     try:
         result = await load_and_compute(
-            sf, account_id=account_id, reconcile_weeks=args.weeks,
+            sf, account_id=account_id, now_ms=now_ms, reconcile_weeks=args.weeks,
         )
         if not result.has_credit_history:
             # The bot's CreditHistorySync has not filled the table yet: keep the
@@ -45,7 +47,7 @@ async def _amain(args: argparse.Namespace) -> int:
             print("WARN attribution_weekly unchanged: funding_credit_history is empty "
                   "(CreditHistorySync not run yet)")
             return 0
-        n = await persist_rows(sf, result.rows, account_id=account_id)
+        n = await persist_rows(sf, result.rows, account_id=account_id, as_of_ms=now_ms)
     finally:
         await engine.dispose()
     unattributed = sum(1 for r in result.rows if r.cell == "unattributed")

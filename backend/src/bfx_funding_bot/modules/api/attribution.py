@@ -1,6 +1,7 @@
 """Explicit ExchangeAccount weekly attribution read endpoint."""
 from __future__ import annotations
 
+from datetime import UTC
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends
@@ -33,6 +34,9 @@ def _dec_str(value: Decimal) -> str:
 
 
 def _to_response(row: AttributionWeeklyRow) -> WeeklyAttributionResponse:
+    computed_at = row.computed_at
+    if computed_at.tzinfo is None:  # SQLite gives back UTC without saying so.
+        computed_at = computed_at.replace(tzinfo=UTC)
     return WeeklyAttributionResponse(
         cell=row.cell,
         week_start_ms=row.week_start_ms,
@@ -57,6 +61,7 @@ def _to_response(row: AttributionWeeklyRow) -> WeeklyAttributionResponse:
             _dec_str(row.baseline_frr_util_apr_net_pct)
             if row.baseline_frr_util_apr_net_pct is not None else None
         ),
+        computed_at_ms=int(computed_at.timestamp() * 1000),
     )
 
 
