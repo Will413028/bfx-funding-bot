@@ -198,6 +198,8 @@ class WeeklyAttributionResponse(ResponseModel):
     baseline_frr_util_apr_net_pct: str | None = Field(
         default=None, serialization_alias="baselineFrrUtilAprNetPct",
     )
+    # A row computed before its week ended covers only part of the week.
+    computed_at_ms: int = Field(serialization_alias="computedAtMs")
 
 
 class LoanResponse(ResponseModel):
