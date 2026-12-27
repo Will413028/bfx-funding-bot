@@ -28,9 +28,6 @@ dev→main 合併（push main）──► CI (.github/workflows/ci.yml) 全部 j
   `main` tag 只用來「發現」最新 release；部署一律以 `repository@sha256:<digest>`。
 - Registry 查詢用 `docker buildx imagetools inspect`（GHCR 憑證只放在每次呼叫的暫時
   `DOCKER_CONFIG`，不留下 `docker login`）。
-- 營運 UI 唯一的 build 參數是 GitHub repository variable `NEXT_PUBLIC_SENTRY_DSN`（公開設定、非 secret；
-  未設定時 release 直接失敗；backend/Dockerfile 的 `ui` stage 從 named context `frontend` build）。改它就是改
-  image：之後的下一個 `main` commit 才會帶進新 image。入口見 [fresh host setup](fresh-host-setup.md#2-tailnet-入口營運-ui)。
 - VM 從不 build image。
 
 ### bfx-deploy 一次執行做什麼
@@ -87,7 +84,7 @@ dev→main 合併（push main）──► CI (.github/workflows/ci.yml) 全部 j
    唯一例外是演練失敗（receipt `error_code: migration_rehearsal_failed`）：備份已證明可還原、
    prod schema 沒動，bfx-deploy 依序把停下的 writer（bot 先）與 webapi 重新啟動，各自等健康與 settle
    （D7'，Will 2026-10-08）。
-   **這段期間（停 webapi 到新版健康）營運 UI 不可用**（UI 由 webapi 提供）
+   **這段期間（停 webapi 到新版健康）UI 讀不到資料**（它呼叫 webapi）
    （停機前撤單見下方「migration 之後」末段）。
    **沒有 migration 但 diff 碰到 DR 路徑**（`deploy/vm/pgbackrest/**`、`deploy/vm/postgres/**`、
    `docker-compose.bot.yml`、`docker-compose.dr.yml`，或 diff 讀不到）：什麼都不停，先跑 restore test。
@@ -424,7 +421,7 @@ namespace）只在這次部署新建或重建了它（第一次部署、image �
 回滾、回滾卻在 schema 檢查之後（上一版的 `up` 或健康檢查）失敗時，照一般規則停 bot。
 Serve 設定是 tracked 的 `deploy/vm/tailscale/serve.json`（443 → `127.0.0.1:8000`，轉送 operator capability），
 隨部署寫進 release 目錄；內容改了那次部署會重建全部服務讓它生效。webapi 在同一個 namespace 只聽
-`127.0.0.1:8000`，提供營運 UI 與 `/api/v1`（身分見 ARCHITECTURE「Web API identity」）。
+`127.0.0.1:8000`，提供 `/api/v1`（沒有網頁）（身分見 ARCHITECTURE「Web API identity」）。
 
 - 查狀態：`docker exec bfx-tailscale tailscale status`（tagged、key 到期 none）、
   `docker exec bfx-tailscale tailscale serve status`。
@@ -494,6 +491,8 @@ sudo systemctl start bfx-deploy.timer
   手動執行與 timer 見 [operations §8](operations.md#8-定期與背景工作)。
 
 ## 5. 失敗與回滾
+
+退回 2026-12-27 移除網頁之前的 release 時，`webapi.env` 要有 `BFX_FE_SENTRY_DSN`，否則舊版 webapi 拒絕開機、回滾也會失敗。
 
 | ledger outcome | 意思 | 要做什麼 |
 |---|---|---|

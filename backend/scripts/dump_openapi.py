@@ -1,9 +1,8 @@
-"""Write the web API's OpenAPI document, the source of the frontend's API types (9k).
+"""Write the web API's OpenAPI document, the contract its callers type against (9k).
 
 The document is built offline from the app object (``app.openapi()``); production serves
-no schema (``openapi_url=None``). ``backend/openapi.json`` is committed, and the frontend
-generates ``src/types/api.gen.ts`` from it (``pnpm gen:api``). CI regenerates both and fails
-on any difference, so a response model change lands together with the types it changes.
+no schema (``openapi_url=None``). ``backend/openapi.json`` is committed, and a test
+fails when it is stale, so a response model change shows in the diff of the contract.
 
 Usage:
     cd backend
@@ -37,8 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         current = OPENAPI_JSON.read_text() if OPENAPI_JSON.exists() else ""
         if current != document:
-            print(f"{OPENAPI_JSON.name} is stale: run `uv run python scripts/dump_openapi.py`, "
-                  "then `pnpm gen:api` in frontend/", file=sys.stderr)
+            print(f"{OPENAPI_JSON.name} is stale: run `uv run python scripts/dump_openapi.py`", file=sys.stderr)
             return 1
         return 0
     OPENAPI_JSON.write_text(document)

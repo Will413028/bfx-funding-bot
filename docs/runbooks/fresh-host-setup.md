@@ -207,14 +207,14 @@ printf "SET log_statement='none'; SET log_min_error_statement='panic'; CREATE RO
 | 檔案（`/opt/bfx/runtime/`） | `DATABASE_URL` 的 role | 備註 |
 |---|---|---|
 | `secrets/bot/DATABASE_URL` | `bfx_bot` | bot 的其他秘密檔（`BFX_ADMIN_TOKEN`、`BFX_ADMIN_READ_TOKEN`、`BFX_VAULT_KEK`、`TELEGRAM_BOT_TOKEN`）同目錄；非秘密設定在 `bot.env`（範本 `deploy/vm/bot.env.example`） |
-| `secrets/webapi/DATABASE_URL` | `bfx_webapi` | 同目錄還有 `BFX_ADMIN_READ_TOKEN`（與 bot 的同值，`openssl rand -hex 32`）。`webapi.env` 放開機必填的入口設定（缺任一個 webapi 拒絕開機）：`BFX_OPERATOR_TAILNET_USER_ID`（operator 的 tailnet user id，`tailscale whois --json <operator 裝置的 tailnet IP>` 的 `UserProfile.ID`；也是 operator membership 的 `user_id`）、`BFX_WEBAPI_ALLOWED_HOSTS=<ops-host>`、`BFX_FE_SENTRY_DSN`（與 repository variable `NEXT_PUBLIC_SENTRY_DSN` 同值）。webapi **不可**有 `BFX_ADMIN_TOKEN` 或 `BFX_VAULT_KEK`（env 的 key 或秘密檔都不行），看到任一個（即使值是空的）就拒絕開機（halt token 與 KEK 只給 bot） |
+| `secrets/webapi/DATABASE_URL` | `bfx_webapi` | 同目錄還有 `BFX_ADMIN_READ_TOKEN`（與 bot 的同值，`openssl rand -hex 32`）。`webapi.env` 放開機必填的入口設定（缺任一個 webapi 拒絕開機）：`BFX_OPERATOR_TAILNET_USER_ID`（operator 的 tailnet user id，`tailscale whois --json <operator 裝置的 tailnet IP>` 的 `UserProfile.ID`；也是 operator membership 的 `user_id`）、`BFX_WEBAPI_ALLOWED_HOSTS=<ops-host>`。還可能退回 2026-12-27 移除網頁之前的 release 時，另外要有 `BFX_FE_SENTRY_DSN`（那些版本缺它就拒絕開機；現行版本忽略它）。webapi **不可**有 `BFX_ADMIN_TOKEN` 或 `BFX_VAULT_KEK`（env 的 key 或秘密檔都不行），看到任一個（即使值是空的）就拒絕開機（halt token 與 KEK 只給 bot） |
 | `operator.env` | `bfx_operator` | 另有 `BFX_EXCHANGE_ACCOUNT_ID`（照抄 `bot.env`）；誰在操作不寫這裡：`bfx-op` 每次以 `tailscale whois` 取得呼叫者的 tailnet user id 當 `requested_by`，CLI 只接受該帳戶的 member；CLI 不讀 `BFX_DEPLOYMENT_ENV`；compose 檔 `deploy/vm/ops/docker-compose.operator.yml`，只由 `sudo bfx-op` 啟動（[operations §10](operations.md#10-operator-clibfx-op)）。不在 bfx-deploy 的部署前檢查裡：`bfx-op` 每次呼叫時檢查 root 0600 |
 | `research.env` | `bfx_research` | 另有 `BFX_EXCHANGE_ACCOUNT_ID`（照抄 `bot.env`），只有這兩個 key。每週報告的 runner（`bfx_weekly_report.py`）每次執行時檢查 root 0600，不存在就拒跑、不會退回 `bot.env`；研究用一次性容器也讀它（[research-one-shot-jobs](research-one-shot-jobs.md)） |
 | `migrate.env` | `<owner>` | 只有 bfx-deploy 的 migration 與 operator one-shot 使用 |
 
-## 2. Tailnet 入口（營運 UI）
+## 2. Tailnet 入口
 
-沒有公開入口：營運 UI 與 webapi 只能從 tailnet 內、經 Tailscale Serve 連到（9d-5）。webapi 只聽
+沒有公開入口，也沒有網頁：webapi 只能從 tailnet 內、經 Tailscale Serve 連到（9d-5）。webapi 只聽
 `127.0.0.1:8000`，在 holder `bfx-netns` 的 namespace 裡；節點 `bfx-tailscale`（`tag:bfx-ops`）
 與它共用 namespace，Serve 把 `https://<ops-host>/` 轉給它（`deploy/vm/tailscale/serve.json`）。
 主機不開任何雲端 security-list port，TLS 由 Serve 終結（tailnet 開啟 MagicDNS 與 HTTPS certificates）。
@@ -237,7 +237,7 @@ printf "SET log_statement='none'; SET log_min_error_statement='panic'; CREATE RO
    `docker rm -f bfx-ts-login`；之後的部署沿用這個 volume（`TS_AUTH_ONCE=true`），`tailscale.env` 可以是空檔。
 3. `webapi.env` 寫好入口設定（§1e），部署。
 
-驗證：從 tailnet 裡的 operator 裝置開 `https://<ops-host>/`（轉到 `/en/overview/`、讀取正常）；不在 tailnet 時
+驗證：從 tailnet 裡的 operator 裝置 `curl -s -o /dev/null -w '%{http_code}' https://<ops-host>/api/v1/exchange-accounts` 回 200（根路徑 `/` 回 404 是正常的，沒有網頁）；不在 tailnet 時
 連不到；帶外站 `Origin` 的 POST 回 403。回滾：見 [deploy runbook](deploy.md) 的「Tailnet 入口」；bot 不受影響。
 
 ### 2a. 主機節點的 Tailscale SSH
@@ -346,8 +346,8 @@ journalctl -fu bfx-deploy.service
 
 依 [deploy runbook](deploy.md) 核對 ledger 的 `started`／`deployed`、`bfx-app` 的各個 container
 （bot、webapi、netns、tailscale）的 ownership 與 digest、health、工具與 DR checkout 的 `current` revision。
-新資料庫在 migration 後完成 §1d 的隔離驗證；再從 tailnet 打開 UI（§2）驗證
-uncertainty／history 頁面與告警。交易狀態與包絡依 [operations](operations.md) 驗證，
+新資料庫在 migration 後完成 §1d 的隔離驗證；再照 §2 的驗證確認入口，並讀
+`/api/v1/exchange-accounts/<id>/uncertainties` 與確認告警。交易狀態與包絡依 [operations](operations.md) 驗證，
 部署本身不會 resume，也沒有 build 核准或限額期。
 
 第一次部署尚無成功的 rollback target；失敗時依 deploy runbook 處理，不能假定會自動回滾。
