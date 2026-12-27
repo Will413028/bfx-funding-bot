@@ -28,6 +28,7 @@ import logging
 import time
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -384,6 +385,7 @@ async def persist_rows(
     rows: list[WeeklyCellRow],
     *,
     account_id: str,
+    as_of_ms: int,
 ) -> int:
     """Full-recompute replace：單一 transaction 內先刪本帳號既有 rows 再插新的。
 
@@ -392,6 +394,8 @@ async def persist_rows(
     (cell,week) row 會殘留舊 interest（read model 漏）。delete+insert 同 transaction
     是 atomic（失敗 rollback，表不變）；空 rows 正確清空該帳號。delete 以
     account 為界，不動其他帳號。
+    ``as_of_ms`` 是這批 rows 的資料截止時間（``load_and_compute`` 的 now_ms），存成
+    computed_at；存寫入時間的話，跨過週界的一次執行會把沒算滿的一週標成完整。
     """
     async with session_factory() as session:
         await session.execute(
@@ -423,6 +427,7 @@ async def persist_rows(
                 baseline_close_apr_net_pct=r.baseline_close_apr_net_pct,
                 baseline_frr_apr_net_pct=r.baseline_frr_apr_net_pct,
                 baseline_frr_util_apr_net_pct=r.baseline_frr_util_apr_net_pct,
+                computed_at=datetime.fromtimestamp(as_of_ms / 1000, UTC),
             ))
             await session.flush()
         await session.commit()

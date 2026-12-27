@@ -3379,6 +3379,10 @@
               }
             ],
             "title": "Baselinefrrutilaprnetpct"
+          },
+          "computedAtMs": {
+            "type": "integer",
+            "title": "Computedatms"
           }
         },
         "type": "object",
@@ -3393,7 +3397,8 @@
           "realizedAprNetPct",
           "baselineCloseAprNetPct",
           "baselineFrrAprNetPct",
-          "baselineFrrUtilAprNetPct"
+          "baselineFrrUtilAprNetPct",
+          "computedAtMs"
         ],
         "title": "WeeklyAttributionResponse"
       }

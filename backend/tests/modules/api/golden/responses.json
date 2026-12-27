@@ -65,7 +65,8 @@
           "realizedAprNetPct": "6.205",
           "baselineCloseAprNetPct": "6.205",
           "baselineFrrAprNetPct": null,
-          "baselineFrrUtilAprNetPct": "4.34"
+          "baselineFrrUtilAprNetPct": "4.34",
+          "computedAtMs": 1790934300000
         },
         {
           "cell": "fUST_a30",
@@ -78,7 +79,8 @@
           "realizedAprNetPct": null,
           "baselineCloseAprNetPct": "6.205",
           "baselineFrrAprNetPct": null,
-          "baselineFrrUtilAprNetPct": "4.34"
+          "baselineFrrUtilAprNetPct": "4.34",
+          "computedAtMs": 1790934300000
         }
       ]
     }
