@@ -10,11 +10,15 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 
+from bfx_funding_bot.external.bitfinex import live_executor
 from bfx_funding_bot.external.bitfinex.credentials import HasCredentials
+from bfx_funding_bot.external.bitfinex.live_executor import BitfinexLiveExecutor
 from bfx_funding_bot.external.bitfinex.order_port import OfferRequest
 from bfx_funding_bot.external.bitfinex.submit_outcomes import (
     SubmitAcknowledged,
@@ -38,11 +42,13 @@ from bfx_funding_bot.modules.execution.contracts import (
 from bfx_funding_bot.modules.execution.middleware.reservation_emitting import (
     ReservationEmittingMiddleware,
 )
+from bfx_funding_bot.modules.execution.periodic_reconcile import PeriodicReconcile
 from bfx_funding_bot.modules.execution.protocols import (
     AccountContext,
     Credentials,
 )
-from bfx_funding_bot.modules.ledger import Scope
+from bfx_funding_bot.modules.execution.resync_channel import ResyncChannel
+from bfx_funding_bot.modules.ledger import CycleResult, Scope
 from bfx_funding_bot.modules.strategy import DecisionOutcome, DecisionPayload
 from tests.modules.execution.fake_boundary import (  # noqa: F401  (fixture)
     AttemptAuthorized,
@@ -181,14 +187,15 @@ def _recording(reader: _FakeUncertaintyReader) -> Recording:
 
 
 def _gate(
-    venue: _FakeVenue,
+    venue: _FakeVenue | BitfinexLiveExecutor,
     reader: _FakeUncertaintyReader,
     recording: Recording,
     *,
     safety: object | None = None,
     clock_values: tuple[int, ...] = (100, 101, 102, 103, 104, 105, 106, 107),
 ) -> AccountCommandGate:
-    venue.recording = recording
+    if isinstance(venue, _FakeVenue):
+        venue.recording = recording
     return AccountCommandGate(
         venue,
         bus=DomainEventBus(),
@@ -547,6 +554,72 @@ async def test_submit_cancelled_before_transport_closes_intent_as_not_sent() -> 
     assert (closed.outcome.kind, closed.outcome.reason) == ("not_sent", "local_pre_transport")
     assert [outcome.kind for _, outcome in recording.outcomes] == ["not_sent"]
     assert not reader.open_scopes
+
+
+@pytest.mark.asyncio
+async def test_a_submit_cancelled_in_flight_ends_the_reconcile_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A sibling task fails while an offer is on the wire. The executor turns the
+    cancellation into a durable UNKNOWN; the cancellation still has to end the loop, or
+    the TaskGroup never finishes and the daemon trades on without its other tasks."""
+    monkeypatch.setattr(live_executor, "validate_amount", lambda *args, **kwargs: None)
+    reader = _FakeUncertaintyReader(set())
+    recording = _recording(reader)
+    on_the_wire = asyncio.Event()
+    cycles = 0
+
+    async def never_answers(request: httpx.Request) -> httpx.Response:
+        on_the_wire.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    class _Observation:
+        async def run(self, scope: Scope) -> CycleResult:
+            nonlocal cycles
+            cycles += 1
+            return CycleResult("accepted")
+
+    async def sibling() -> None:
+        await on_the_wire.wait()
+        raise RuntimeError("sibling failed")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(never_answers)) as http:
+        venue = BitfinexLiveExecutor(
+            http=http, configured_symbols=frozenset({SYMBOL}), clock=lambda: 100,
+        )
+        gate = _gate(venue, reader, recording)
+
+        class _Deployment:
+            async def deploy(self, **kwargs: object) -> None:
+                if cycles == 1:
+                    await gate.submit(_ready(), _context())
+
+        loop = PeriodicReconcile(
+            recovery=_Observation(), scope=Scope(ACCOUNT_ID),
+            resync=ResyncChannel(), probe=MagicMock(), interval_s=0.01,
+            deployment=_Deployment(),
+            deployment_input=AsyncMock(),
+        )
+        stop = asyncio.Event()
+
+        async def daemon() -> None:
+            async with asyncio.TaskGroup() as tg:
+                tg.create_task(loop.run_loop(stop))
+                tg.create_task(sibling())
+
+        running = asyncio.create_task(daemon())
+        ended, _ = await asyncio.wait({running}, timeout=1)
+        stop.set()
+        await asyncio.wait({running}, timeout=1)
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+    assert ended, f"the loop outlived the cancellation: {cycles} cycles"
+    assert cycles == 1
+    assert [(outcome.kind, outcome.reason) for _, outcome in recording.outcomes] == [
+        ("unknown", "cancelled_after_start")
+    ]
 
 
 @pytest.mark.asyncio

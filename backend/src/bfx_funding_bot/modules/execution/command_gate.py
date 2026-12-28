@@ -303,6 +303,11 @@ class AccountCommandGate:
             raise
         except BaseException as exc:  # noqa: BLE001
             self._outcome_lost(decision.symbol, "outcome persistence failed", exc)
+        # The executor answers a cancellation in flight with an UNKNOWN, so that it is recorded.
+        # It is now: keep cancelling, or the caller's loop outlives its TaskGroup.
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise asyncio.CancelledError
         return result
 
     async def _guard(self, decision: DecisionPayload, context: AccountContext,
